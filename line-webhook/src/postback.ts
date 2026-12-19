@@ -1,6 +1,6 @@
 // Postback 解析：同時相容舊三頁圖文選單（v=1）與互動版 Flex（v=2）。
 // 只接受白名單內的欄位與值；其他一律回 null（不回覆）。
-import { COVER_KEYS, introForAction } from "./intro";
+import { introForAction } from "./intro";
 import { CASE_KEYS, PLAN_IDS, SEGMENTS, SELLABLE, TEAM_KEYS, TOOL_KEYS, PLAN_PRICE_IMAGE } from "./screens";
 
 export type Postback = {
@@ -10,7 +10,6 @@ export type Postback = {
   src?: string;
   plan?: string;
   seg?: string;
-  img?: string;
   tool?: string;
   svc?: string;
   case?: string;
@@ -35,7 +34,7 @@ export const V2_ACTS = new Set([
   "audit", "audit_start", "audit_ans", "audit_next", "audit_share", "audit_share_yes", "audit_share_no",
   "grow", "shop", "prices", "price_image", "apply", "trial", "buy", "ticket",
   "support", "support_progress", "support_refund",
-  "tools_all", "feature", "view_image", "bundle_images", "more_videos", "team_all", "cases",
+  "tools_all", "feature", "bundle_images", "more_videos", "team_all", "cases",
   "quote", "quote_start", "quote_ans", "quote_edit",
 ]);
 
@@ -71,10 +70,7 @@ function parseV1(q: URLSearchParams): Postback | null {
 }
 
 function parseV2(q: URLSearchParams): Postback | null {
-  if (q.get("act") === "view_image") {
-    const img = q.get("img");
-    return img && q.size === 3 && COVER_KEYS.has(img) ? { v: 2, act: "view_image", img } : null;
-  }
+  // 舊卡片的 view_image 不再列入允許清單。點擊封面不回覆，也不改變瀏覽進度。
   if (q.get("act") === "bundle_images") {
     return q.size === 3 && q.get("plan") === "designer-pro" ? { v: 2, act: "bundle_images", plan: "designer-pro" } : null;
   }

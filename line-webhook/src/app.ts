@@ -6,7 +6,7 @@ import type { EventResult, Log } from "./handler";
 import { PRICE_IMAGES } from "./screens";
 import type { Store } from "./store";
 
-export const VERSION = "2.2.1";
+export const VERSION = "2.2.2";
 const ASSET_DIR = path.join(import.meta.dir, "..", "assets");
 
 export function verifySignature(rawBody: Uint8Array, signature: string | null | undefined, secret: string | undefined): boolean {

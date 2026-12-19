@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { AUDIT_KEYS, checkAnswer, computeAudit, parseNumber, type AuditInput } from "./audit";
 import { buttonRecord, learnButtons } from "./buttons";
-import { attachCoverView, bundlePictures, coverImage, bundleIntro, introduction, introForAction, introForText } from "./intro";
+import { bundlePictures, bundleIntro, introduction, introForAction, introForText } from "./intro";
 import { parsePostback, type Postback } from "./postback";
 import { COPY, PLAN_NAMES, EDITION_PLAN, planEdition, type Screens } from "./screens";
 import { emptyState, type CaseRow, type State, type Store } from "./store";
@@ -223,7 +223,6 @@ export function createHandler(opts: {
 
     switch (pb.act) {
       case "tab": case "noop": return null;
-      case "view_image": return s.answers.opt_out ? null : coverImage(pb.img!);
       case "bundle_images": return s.answers.opt_out ? null : bundlePictures();
       case "guide": return go({ k: "guide", tab: pb.tab ?? "home" });
       case "menu": delete s.answers.opt_out; return go({ k: "guide", tab: pb.tab ?? "home" });
@@ -432,7 +431,7 @@ export function createHandler(opts: {
       const s = await store.getState(code);
       const msgs = show({ k: "welcome" }, s);
       await store.saveState(s);
-      await line.reply(ev.replyToken, attachCoverView(msgs));
+      await line.reply(ev.replyToken, msgs);
       learnButtons(msgs);
       await record(code, userId, "out", summarize(msgs));
       return { result: "welcomed" };
@@ -465,7 +464,7 @@ export function createHandler(opts: {
     if (!msgs || !msgs.length) return { result: "no-reply", act };
     if (msgs.length > 5) msgs = msgs.slice(0, 5);
     if (!ev.replyToken) return { result: "no-token", act };
-    await line.reply(ev.replyToken, attachCoverView(msgs));
+    await line.reply(ev.replyToken, msgs);
     learnButtons(msgs);
     await record(code, userId, "out", summarize(msgs));
     return { result: "replied", act };
