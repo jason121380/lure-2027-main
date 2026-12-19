@@ -3,9 +3,9 @@
 // 健檢結果卡、需求摘要卡、6 張工具功能卡、7 張價目圖、依店型的 07／08、輪播排序範例、轉交卡各類型。
 // 用法：bun run scripts/export-all-messages.ts > messages.json
 //   然後逐一 POST https://api.line.me/v2/bot/message/validate/reply（body: {"messages": [...]}）。
-import { introduction } from "../src/intro";
+import { bundleIntro, introduction } from "../src/intro";
 import { computeAudit } from "../src/audit";
-import { createScreens, DEFAULT_BASE, PLAN_PRICE_IMAGE, SCREEN_IDS, TEAM_KEYS, TOOL_KEYS } from "../src/screens";
+import { createScreens, DEFAULT_BASE, planEdition, PLAN_PRICE_IMAGE, SCREEN_IDS, TEAM_KEYS, TOOL_KEYS } from "../src/screens";
 
 export function allMessages(base = (process.env.PUBLIC_BASE_URL || DEFAULT_BASE).replace(/\/+$/, "")) {
   const V = createScreens(base);
@@ -40,6 +40,18 @@ export function allMessages(base = (process.env.PUBLIC_BASE_URL || DEFAULT_BASE)
 
   // 7 張價目圖
   for (const [plan] of Object.entries(PLAN_PRICE_IMAGE)) out.push({ name: "10-price-image:" + plan, messages: V.priceImage(plan) });
+
+  // 實際送出的價目、申請及組合方案，包含短片與介紹圖。
+  for (const plan of Object.keys(PLAN_PRICE_IMAGE)) {
+    const key = planEdition(plan)!;
+    out.push({ name: "14-image-pack:" + plan, messages: introduction(V, key, 1, "price_image") });
+    if (key !== "customer") out.push({ name: "14-apply-pack:" + plan, messages: introduction(V, key, 1, "apply") });
+  }
+  for (const plan of ["designer-pro", "store-pro"]) {
+    for (const apply of [false, true]) out.push({
+      name: "14-bundle:" + plan + (apply ? ":apply" : ":prices"), messages: bundleIntro(V, plan, apply, true),
+    });
+  }
 
   // 店型個人化
   for (const seg of [null, "designer", "salon", "chain"]) {

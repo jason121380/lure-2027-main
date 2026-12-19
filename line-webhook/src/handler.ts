@@ -2,9 +2,9 @@
 import crypto from "node:crypto";
 import { AUDIT_KEYS, checkAnswer, computeAudit, parseNumber, type AuditInput } from "./audit";
 import { buttonRecord, learnButtons } from "./buttons";
-import { introduction, introForAction, introForText } from "./intro";
+import { bundleIntro, introduction, introForAction, introForText } from "./intro";
 import { parsePostback, type Postback } from "./postback";
-import { COPY, PLAN_NAMES, type Screens } from "./screens";
+import { COPY, PLAN_NAMES, EDITION_PLAN, planEdition, type Screens } from "./screens";
 import { emptyState, type CaseRow, type State, type Store } from "./store";
 import type { Msg } from "./flex";
 
@@ -65,15 +65,22 @@ export function createHandler(opts: {
       case "audit_share": return V.get("06-audit-share");
       case "grow": return V.grow(segmentOf(s));
       case "shop": return V.shop(segmentOf(s));
-      case "prices": return V.pricing({ plan: d.plan, segment: segmentOf(s) });
-      case "price_image": return V.priceImage(d.plan);
-      case "apply": return V.apply(d.plan, d.tab);
+      case "prices": case "price_image": case "apply": {
+        const edition = planEdition(d.plan);
+        if (edition) return introduction(V, edition, fresh && !s.answers.opt_out ? 1 : 0, d.k, d.tab);
+        if (d.plan === "designer-pro" || d.plan === "store-pro") {
+          return bundleIntro(V, d.plan, d.k === "apply", fresh && !s.answers.opt_out);
+        }
+        return V.pricing({ plan: d.plan, segment: segmentOf(s) });
+      }
       case "support": return V.get("12-support");
       case "support_progress": return V.plain(COPY.support.progress_reply);
       case "support_refund": return V.plain(COPY.support.refund_reply);
       case "tools": return V.tools(d.first);
       case "feature": {
-        const videos = fresh && !s.handed_off && !s.answers.opt_out;
+        // A direct product button remains usable after a case has been created.
+        // This neither closes the case nor resumes unsolicited or generic replies.
+        const videos = fresh && !s.answers.opt_out;
         return introduction(V, d.tool, videos ? (d.batch ?? 1) : 0);
       }
       case "services": return V.services(d.first);
@@ -176,6 +183,15 @@ export function createHandler(opts: {
     return V.auditResult(r);
   }
 
+  function currentProduct(s: State) {
+    const top = s.back_stack.at(-1);
+    if (top?.k === "feature") return top;
+    if (top && ["apply","prices","price_image"].includes(top.k)) {
+      const tool = planEdition(top.plan);
+      if (tool) return { k: "feature", tool, batch: 1 };
+    }
+  }
+
   const SLOW = new Set(["prices", "tools", "services", "cases"]);
 
   async function onPostback(pb: Postback, s: State, userId: string): Promise<Msg[] | null> {
@@ -197,7 +213,10 @@ export function createHandler(opts: {
         case "support": return go({ k: "support" });
         case "quote": return go({ k: "quote_intro" });
       }
-      if (tab === "tools") return go({ k: "tools", first: pb.act });
+      if (tab === "tools") {
+        const tool = introForAction(pb.act);
+        return tool ? go({ k: "feature", tool }) : go({ k: "tools" });
+      }
       if (tab === "team") return go({ k: "services", first: pb.act });
       return null;
     }
@@ -205,7 +224,7 @@ export function createHandler(opts: {
     switch (pb.act) {
       case "tab": case "noop": return null;
       case "guide": return go({ k: "guide", tab: pb.tab ?? "home" });
-      case "menu": return go({ k: "guide", tab: pb.tab ?? "home" });
+      case "menu": delete s.answers.opt_out; return go({ k: "guide", tab: pb.tab ?? "home" });
       case "restart": {
         const keep = { segment: s.segment, opt_out: s.answers.opt_out };
         Object.assign(s, emptyState(s.friend_code), { segment: keep.segment });
@@ -232,9 +251,9 @@ export function createHandler(opts: {
         const tool = introForAction(pb.tool);
         if (!tool) return null;
         if (pb.act === "more_videos") {
-          if (s.handed_off || s.answers.opt_out || s.flow) return null;
+          if (s.answers.opt_out || s.flow) return null;
           // 舊按鈕或重複點擊不可跨產品或跳過上一組。
-          const current = s.back_stack.at(-1);
+          const current = currentProduct(s);
           if (current?.k !== "feature" || current.tool !== tool || pb.n !== (current.batch ?? 1) + 1) return null;
           return go({ k: "feature", tool, batch: pb.n });
         }
@@ -255,7 +274,7 @@ export function createHandler(opts: {
       case "grow": return go({ k: "grow" });
       case "shop": return go({ k: "shop" });
       case "prices": return go({ k: "prices", ...(pb.plan ? { plan: pb.plan } : {}) });
-      case "price_image": return go({ k: "price_image", plan: pb.plan ?? "lurechat" });
+      case "price_image": return go({ k: "price_image", plan: pb.plan });
       case "apply":
         if (!pb.plan) return go({ k: "prices" });
         return go({ k: "apply", plan: pb.plan, tab: pb.tab ?? "home" });
@@ -308,8 +327,10 @@ export function createHandler(opts: {
     const t = raw.trim();
     const K = COPY.keywords;
     const withText = (kw: string, msgs: Msg[]) => [{ type: "text", text: K[kw] }, ...msgs];
-    if (t === "選單") return { act: "kw_menu", msgs: withText("選單", show({ k: "guide", tab: "home" }, s)) };
+    if (t === "選單" || t === "回選單") delete s.answers.opt_out;
+    if (t === "選單" || t === "回選單") return { act: "kw_menu", msgs: withText("選單", show({ k: "guide", tab: "home" }, s)) };
     if (t === "健檢") return { act: "kw_audit", msgs: withText("健檢", show({ k: "audit_intro" }, s)) };
+    if (/^(?:直接看價格|方案與價格|看方案|看價格|比較方案|所有方案)$/.test(t)) return { act: "kw_prices", msgs: show({ k: "prices" }, s) };
     if (t === "價格" || t === "試用") {
       await line.loading(userId).catch(() => {});
       return { act: t === "價格" ? "kw_prices" : "kw_trial", msgs: withText(t, show({ k: "prices" }, s)) };
@@ -320,7 +341,23 @@ export function createHandler(opts: {
     const web = source ? { source } : {};
     if (WEBSITE_TRIAL.test(t)) return { act: "web_trial", msgs: await handoff(s, userId, "trial", { plan: "website", summary: web }) };
     if (EXPLICIT_BUY.test(t)) return { act: "web_buy", msgs: await handoff(s, userId, "buy", { plan: "website", summary: web }) };
-    if (source) return { act: "web_inquiry", msgs: await handoff(s, userId, "inquiry", { summary: web }) };
+    if (source) {
+      const reply = await handoff(s, userId, "inquiry", { summary: web });
+      const named = t.split(/(?:來源代碼|諮詢編號|Inquiry ID)/)[0];
+      const matches = named.match(/lure(?:dash|biz|chat|bot)|meimate(?:\s*(?:客戶|設計師|電腦|門市|手機|店家)[端版]?)?/gi);
+      if (matches?.length === 1 && /了解|瞭解|介紹|功能|方案|細節/.test(named) && !s.answers.opt_out && !s.flow) {
+        const tool = introForText(matches[0]);
+        if (tool) {
+          const media = show({ k: "feature", tool }, s);
+          if (media.length === 5) {
+            const note = reply.find(m => m.type === "text")?.text;
+            if (note) media[4].contents.body.contents.push({ type: "text", text: note, size: "sm", wrap: true, margin: "md" });
+          } else if (reply[0]?.type === "text") media.unshift({ type:"text", text:reply[0].text });
+          return { act: "web_inquiry", msgs: media };
+        }
+      }
+      return { act: "web_inquiry", msgs: reply };
+    }
 
     if (s.flow === "audit" && s.step && s.step >= 1 && s.step <= 5) {
       return { act: "audit_input", msgs: await auditAnswer(s, parseNumber(t), userId) };
@@ -333,22 +370,32 @@ export function createHandler(opts: {
       return { act: "quote_custom", msgs: nextQuote(s, QUOTE_KEYS.indexOf("goal")) };
     }
 
-    // 人工接手後不再因輸入產品名稱而自動發片。
-    if (s.handed_off) return { act: "unknown", msgs: null };
-    const top = s.back_stack.at(-1);
-    const viewing = top?.k === "feature" ? top : undefined;
+    const viewing = currentProduct(s);
     const choosing = viewing?.tool === "booking" || viewing?.tool === "meimate";
     if (viewing && !choosing && /^再看\s*[3３三]\s*支$/.test(t)) {
       const batch = (viewing.batch ?? 1) + 1;
       if (batch > 3 || s.answers.opt_out || s.flow) return { act: "intro_paused", msgs: null };
       return { act: "kw_more_videos", msgs: show({ k: "feature", tool: viewing.tool, batch }, s) };
     }
+    const short = t.normalize("NFKC").replace(/\s+/g, "").replace(/[?!.。]+$/, "");
+    const askPrice = /^(?:相關方案|看價目圖|價目圖|看相關方案)$/.test(short);
+    const askDetail = /^(?:我想|想|請)?(?:看功能|了解產品更多|了解更多|了解產品細節|產品細節|看介紹影片|看產品介紹|更多介紹|產品介紹)$/.test(short);
+    const explicit = /(?:^回覆私訊$|介紹|影片|圖卡|圖片|方案|價目|價格|多少錢|功能|月費|費用|了解|瞭解|細節)/.test(short);
+    if (s.handed_off && !explicit && !choosing) return { act: "unknown", msgs: null };
+    if (!s.flow && !s.answers.opt_out && (askPrice || askDetail)) {
+      if (viewing && !choosing) {
+        const d = askPrice ? { k: "price_image", plan: EDITION_PLAN[viewing.tool as keyof typeof EDITION_PLAN] } : { k: "feature", tool: viewing.tool };
+        return { act:"kw_details", msgs:show(d, s) };
+      }
+      return { act:"kw_choices", msgs:show(choosing ? { k:"feature", tool:viewing!.tool } : { k:askPrice ? "prices" : "tools" },s) };
+    }
     const tool = introForText(t, choosing);
     if (tool) {
       if (s.answers.opt_out || s.flow) return { act: "intro_paused", msgs: null };
-      return { act: "kw_feature", msgs: show({ k: "feature", tool }, s) };
+      const price = /價目圖|相關方案/.test(short) && tool !== "booking" && tool !== "meimate";
+      return { act: "kw_feature", msgs: show(price ? { k: "price_image", plan: EDITION_PLAN[tool as keyof typeof EDITION_PLAN] } : { k: "feature", tool }, s) };
     }
-    if (s.asked_once) return { act: "unknown", msgs: null };
+    if (s.handed_off || s.asked_once) return { act: "unknown", msgs: null };
     s.asked_once = true;
     return { act: "unknown", msgs: show({ k: "unknown" }, s) };
   }

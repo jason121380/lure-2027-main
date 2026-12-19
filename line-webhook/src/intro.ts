@@ -1,11 +1,7 @@
 // 工具頁與健檢使用不同代碼。只用明確的對照表選擇影片，不把使用者的輸入拼成網址。
-import { COL, OG, SITE, btn, bubble, flex, pb, uri, type Msg } from "./flex";
-import { COPY, type Screens } from "./screens";
+import { COL, OG, SITE, btn, bubble, carousel, flex, hero, pb, uri, type Msg } from "./flex";
+import { COPY, EDITION_PLAN, INTRO_BASE, MEDIA_FILE as MEDIA, PLAN_IDS, type Screens } from "./screens";
 
-const MEDIA = {
-  chat: "lurechat", bot: "lurebot", dash: "luredash", biz: "lurebiz",
-  store: "meistore", designer: "meidesign", customer: "meiclient",
-} as const;
 type Edition = keyof typeof MEDIA;
 export type Intro = Edition | "booking" | "meimate";
 
@@ -18,13 +14,15 @@ const ACTIONS = new Map<string, Intro>([
 ]);
 export const introForAction = (tool?: string) => ACTIONS.get(tool ?? "");
 
-/** 只接受單一產品名稱或明確的介紹請求，排除混合意圖、詢價、客訴及一般對話。 */
+/** 只接受單一產品名稱或明確的介紹與詢價請求，排除混合意圖及一般對話。 */
 export function introForText(raw: string, choosingEdition = false): Intro | undefined {
   if (raw.length > 100) return;
   let name = raw.normalize("NFKC").toLowerCase().replace(/\s+/g, "")
     .replace(/[?!.。]+$/, "")
-    .replace(/^(?:請問,?|請幫我|請|我想要|我想|想要|想)?(?:看看|看|了解|瞭解|給我|有|介紹一下|介紹|產品介紹|產品影片)?:?/, "")
-    .replace(/(?:的)?(?:產品介紹影片|產品介紹|介紹影片|產品影片|功能介紹|操作示範|介紹|影片|功能|是什麼|有什麼功能|怎麼用)(?:嗎)?$/, "");
+    .replace(/^(?:請問,?|請幫我|請|我想要|我想|想要|想)?(?:(?:了解|瞭解)(?:產品更多|產品細節|更多)?|看看|看價目圖|看相關方案|看功能|看|給我|有|介紹一下|介紹|產品介紹|產品影片|相關方案)?:?/, "")
+    .replace(/(?:的)?(?:產品介紹影片|產品介紹|介紹影片|產品影片|功能介紹|操作示範|介紹|影片|圖片|圖卡|功能|是什麼|有什麼功能|怎麼用|產品細節|了解更多|更多|細節|相關方案|方案|價格|價目圖|多少錢|費用|月費)(?:嗎)?$/, "");
+  name = name.replace(/^(?:更多|產品細節|產品|方案|功能|看價目圖):?/, "");
+  if (name === "回覆私訊") return "chat";
   if (/^lure(chat|bot|dash|biz)$/.test(name)) return introForAction(name);
   if (choosingEdition && /^(?:設計師|客戶|顧客|電腦|店家|門市)[版端]?$/.test(name)) name = "meimate" + name;
   if (name === "meimate") return "meimate";
@@ -59,32 +57,69 @@ function forCustomer(V: Screens): Msg[] {
     buttons: [
       btn(uri("看官網", SITE("meimate-c/", "oa_api_customer")), true),
       btn(pb("看設計師版", roles[0][1], "Meimate 設計師版")),
-      btn(pb("比較方案", "v=2&act=prices&tab=home&plan=meimate-mobile", "比較方案")),
+      btn(pb("比較方案", "v=2&act=prices&tab=home", "比較方案")),
     ],
   }), V.nav())];
 }
 
-const VERSIONS = [
-  ["v01", "v02", "v03"],
-  ["v04", "v05", "v06"],
-  ["v07", "v08", "v09"],
-] as const;
+const LABELS: Record<Edition,string> = {
+  chat: "lurechat", bot: "lurebot", dash: "luredash", biz: "lurebiz",
+  store: "Meimate 電腦版", designer: "Meimate 設計師版", customer: "Meimate 客戶版",
+};
+const actionKey = (key: Edition) => key === "customer" || key === "designer" ? "meimate-" + key : key;
+export type ProductView = "price_image" | "apply" | "prices" | "feature";
+const indexString = (n:number) => String(n).padStart(2, "0");
 
-/** 每組依序 15、30、20 秒。快速回覆保留在最後一則功能卡，返回上一頁只重畫卡片。 */
-export function introduction(V: Screens, key: Intro, batch = 1): Msg[] {
+function mediaPair(key: Edition, n: number) {
+  const prefix = INTRO_BASE + MEDIA[key] + "-";
+  const video = prefix + "v" + indexString(n);
+  const picture = prefix + "s" + indexString(n) + ".jpg";
+  return {
+    video: { type: "video", originalContentUrl: video + ".mp4", previewImageUrl: video + ".jpg" },
+    panel: { type: "bubble", size: "kilo", hero: {
+      ...hero(picture, "4:5"), action: uri("開啟大圖", picture),
+    } },
+  };
+}
+
+function packageMedia(label: string, pairs: ReturnType<typeof mediaPair>[]) {
+  return [...pairs.map(p => p.video), flex(label + "｜左右滑動看介紹圖，點圖可放大", carousel(pairs.map(p => p.panel)))];
+}
+
+export function bundleIntro(V: Screens, plan: string, apply: boolean, fresh: boolean): Msg[] {
+  const keys: Edition[] = plan === "designer-pro" ? ["chat","bot","designer"] : ["store","biz"];
+  const data = COPY.pricing.cards[PLAN_IDS.indexOf(plan)];
+  const card = apply ? V.apply(plan) : [flex(data.name + "｜組合內容", bubble({
+    title: data.name, kicker: data.price_line.split("\n")[0], lines: [data.desc],
+    buttons: [...keys.map(k => btn(pb("看 " + LABELS[k], "v=2&act=feature&tool=" + actionKey(k), LABELS[k]))),
+      btn(pb("申請試用", "v=2&act=apply&tab=home&plan=" + plan, "申請試用 " + data.name), true)],
+  }), V.nav([["比較方案", "v=2&act=prices&tab=home"]]))];
+  return fresh ? [...packageMedia(data.name, keys.map(k => mediaPair(k, 1))), ...card] : card;
+}
+
+/** Three clips and a three-image carousel. Keep navigation on the last message.
+ * For price requests a native price image takes the place of the feature card. */
+export function introduction(V: Screens, key: Intro, batch = 1, view: ProductView = "feature", tab = "home"): Msg[] {
   if (key === "booking" || key === "meimate") return chooseEdition(V, key === "booking");
-  const card = key === "customer" ? forCustomer(V)
+  const plan = EDITION_PLAN[key];
+  const card = view === "apply" && key !== "customer" ? V.apply(plan, tab)
+    : key === "customer" ? forCustomer(V)
     : key === "designer" ? V.feature("booking", "Meimate 設計師版")
     : V.feature(key);
-  const versions = VERSIONS[batch - 1];
-  if (!versions) return card;
-  if (batch < VERSIONS.length) {
-    const tool = key === "customer" || key === "designer" ? "meimate-" + key : key;
-    card[0].quickReply = V.nav([["再看 3 支", "v=2&act=more_videos&tool=" + tool + "&n=" + (batch + 1)]]);
+  if (![1,2,3].includes(batch)) return view === "price_image" ? V.priceImage(plan) : card;
+  const extra: [string, string][] = [];
+  if (batch < 3) extra.push(["再看 3 支", "v=2&act=more_videos&tool=" + actionKey(key) + "&n=" + (batch + 1)]);
+  const pack = packageMedia(LABELS[key], [1,2,3].map(n => mediaPair(key, (batch - 1) * 3 + n)));
+  if (view === "price_image") {
+    const [price, info] = V.priceImage(plan);
+    extra.push(["了解產品細節", "v=2&act=feature&tool=" + actionKey(key)]);
+    const gallery = pack.at(-1)!;
+    gallery.altText = info.text + " 左右滑動查看圖片。";
+    gallery.quickReply = info.quickReply;
+    gallery.quickReply.items.unshift(...extra.map(([label,data]) => ({ type: "action", action: pb(label,data,label) })));
+    return [price, ...pack];
   }
-  const videos = versions.map((version) => {
-    const base = "https://www.lure.com.tw/assets/line-intro/" + MEDIA[key] + "-" + version;
-    return { type: "video", originalContentUrl: base + ".mp4", previewImageUrl: base + ".jpg" };
-  });
-  return [...videos, ...card];
+  extra.push(["相關方案", "v=2&act=price_image&plan=" + plan]);
+  card[0].quickReply = V.nav(extra);
+  return [...pack, ...card];
 }

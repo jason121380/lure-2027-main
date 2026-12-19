@@ -24,7 +24,7 @@ bun run scripts/export-all-messages.ts > messages.json   # 匯出所有訊息，
 | `LINE_CHANNEL_ACCESS_TOKEN` | 呼叫 reply 與 loading animation |
 | `FRIEND_KEY_SALT` | 產生 friend_code（`"f_" + HMAC-SHA256(salt, userId)` 的前 20 個 hex 字元）。**上線後不可更換**，換了既有狀態會對不上 |
 | `DATABASE_URL` | Postgres。未設定時用記憶體，重啟後狀態清空 |
-| `PUBLIC_BASE_URL` | 價目圖網址前綴，預設 `https://lure-master.up.railway.app`。新詢問通知的「打開後台」不用它，改用 LINE webhook 實際打來的網址，並直接連到該顧客的對話 |
+| `PUBLIC_BASE_URL` | 舊版網址前綴，預設 `https://lure-master.up.railway.app`。新詢問通知的「打開後台」不用它，改用 LINE webhook 實際打來的網址，並直接連到該顧客的對話 |
 | `SEND_FOLLOW_WELCOME` | 預設 `false`，歡迎訊息由 OA 後台發送。設為 `true` 時，加入好友會回 01-welcome |
 | `PG_POOL_MAX` | 連線池大小，預設 5 |
 | `ANTHROPIC_API_KEY` | 官網 Lulu 對話用的 Claude API key。未設定時 `/lulu` 回真人客服連結 |
@@ -39,7 +39,7 @@ Postgres 的 SSL 設定：
 
 ## 路由
 
-- `GET /healthz`、`GET /`：回 `{"ok":true,"service":"lure-line-webhook","version":"2.1.1","db":"postgres"|"memory","dbOk":true}`。Postgres 模式會執行 `SELECT 1`。
+- `GET /healthz`、`GET /`：回 `{"ok":true,"service":"lure-line-webhook","version":"2.2.0","db":"postgres"|"memory","dbOk":true}`。Postgres 模式會執行 `SELECT 1`。
 - `GET /assets/price-list.png`：回 `01-lurechat.png`。
 - `GET /assets/<7 張價目圖>`：也接受 `*-preview.png`，回同一張圖，每張都小於 1 MB。只允許白名單內的檔名。
 - `/backstage`：後台（`src/backstage.ts`）。可以加到主畫面當 App（`/backstage/manifest.webmanifest`，不用登入；圖示用官網的 lure.ai 圖檔）。安裝後鎖定縮放，做法和官網一樣。用 `BACKSTAGE_PASSWORD` 登入。外觀照 luredash 的 design2。登入首頁為官網流量（`/backstage/traffic`），其他選單包含營運總覽（`/backstage/overview`）、成交追蹤（`/backstage/sales`）、潛在客戶（`/backstage/queue`）、收件夾（分頁：LINE `/backstage/oa`、官網 AI `/backstage/lulu`，含常見問題、沒有正常回答的問題、完整對話）、官網流量（`/backstage/traffic`）、後台設定（`/backstage/settings`）。頁面路徑 `/` 顯示成「首頁」。
@@ -98,7 +98,7 @@ Postgres 的 SSL 設定：
 
 ## 與設計稿不同或需注意
 
-- **方案輪播（09）快速回覆**：加了「看價目圖」，以便進入價目圖（10）。設計稿 `index.json` 寫明 10 由此觸發，但 09 的 JSON 沒有這個按鈕。
+- **方案輪播（09）** 每張單品卡各有「看價目圖」與「了解產品細節」。滑動時不會傳回卡片位置，因此不使用共用的價目按鈕。
 - **方案輪播排序**：依店型排序（設計稿 09 備註）。帶 `plan` 時，該方案排第一張。
 - **健檢結果卡**：
   - kicker 從「健檢結果 · 範例數字」改成「健檢結果」。
@@ -109,11 +109,12 @@ Postgres 的 SSL 設定：
 - **歡迎訊息（01）**：第 1 則的快速回覆不會顯示，因為 LINE 只顯示最後一則訊息的快速回覆。這是設計稿原本的結構，沒有修改。
 - **「停止」**：記在 `answers.opt_out`，重來後仍保留。
 
-## LINE 單一產品介紹影片
+## LINE 產品圖片與短片
 
-顧客在工具輪播按「看功能」、點選健檢的工具建議，或直接輸入單一產品名，例如「我想看 lurechat 的介紹影片」，會收到該版本前三支影片及功能卡。每次只用一次 reply，不另推播。功能卡放在最後，保留快速回覆。第一、二組可按「再看 3 支」或輸入這句話。第三組停止。按「上一步」只重畫功能卡。
+選擇單一產品後，系統會在同一次回覆中提供三支影片、三張可滑動及放大的介紹圖，最後附功能卡或試用確認卡。「相關方案」及「看價目圖」會把價目圖放在最前面，取代功能卡。顧客可按兩次「再看 3 支」看到其餘兩組。每版合計九張圖及九支影片。沒有額外推播。
 
-- 輸入 Meimate 會先列出電腦版、設計師版和客戶版。手機端或 booking 先列出設計師版及客戶版。選好才發片。客戶版連到顧客預約頁，不顯示設計師月費。
-- 不以模糊比對猜測產品。價格、試用、轉交真人與進行中的健檢或需求評估優先處理。已轉交真人或選擇停止後不自動附片。OA Manager 的人工對話不經此 webhook。
-- 影片與同名預覽圖放在官網的 /assets/line-intro/。部署 webhook 前，確認七組檔名前綴 luredash、lurechat、lurebiz、lurebot、meistore、meidesign、meiclient 的 -v01 到 -v09 均有可公開讀取的 .mp4 和 .jpg。例如 https://www.lure.com.tw/assets/line-intro/lurechat-v01.mp4 和 https://www.lure.com.tw/assets/line-intro/lurechat-v01.jpg。
-- 執行 bun test 驗證路由、順序、產品版本及既有互動。執行 bun run scripts/export-all-messages.ts 匯出含三組影片的 LINE 訊息，方便另做官方格式驗證。
+- 工具選單、看功能、產品細節、健檢建議及明確的產品名稱都能開啟介紹。沒有指定產品時先選產品。手機端先選設計師或客戶。輸入 Meimate 可另選電腦版。客戶版免費，沒有試用按鈕。
+- 組合方案各取所含產品的第一支影片和第一張圖，顧客可點選單品繼續查看。按「比較方案」回到總表。「上一步」不重播。申請試用須另按確認，才轉給客服。
+- 已轉真人的對話仍可按產品按鈕或明確索取介紹。一般對話不自動插入影片。「停止」會停用影片，直到顧客按「回選單」。客服手動打字不觸發 webhook。
+- LINE 素材由 https://www.lure.com.tw/assets/line-intro/ 提供。前綴為 luredash、lurechat、lurebiz、lurebot、meistore、meidesign、meiclient。每版使用 -v01 至 -v09 的 MP4 及同名 JPG 預覽、-s01 到 -s09 的 JPG 介紹圖及 -price.jpg 價目圖。價目圖原圖和預覽用同一個靜態檔。
+- 執行 `bun test` 驗證對話，執行 `bun run scripts/export-all-messages.ts` 匯出範例。Railway 在訊息範本變更後，非同步檢查 LINE 回覆格式與素材。只送出範例到驗證端點，無收件人。檢查成功後依內容指紋略過重複檢查。

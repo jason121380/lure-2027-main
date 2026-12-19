@@ -59,7 +59,7 @@ export const PRICE_IMAGES = [
   "01-lurechat.png", "02-lurebot.png", "03-lurebiz.png", "04-luredash.png",
   "05-meimate-designer.png", "06-meimate-customer.png", "07-meimate-store.png",
 ];
-/** plan（或產品代碼）→ 價目圖；未對應時用 01-lurechat.png。 */
+/** 原有 webhook 資產別名保留給已送出的訊息。 */
 export const PLAN_PRICE_IMAGE: Record<string, string> = {
   lurechat: "01-lurechat.png",
   lurebot: "02-lurebot.png",
@@ -69,6 +69,19 @@ export const PLAN_PRICE_IMAGE: Record<string, string> = {
   "meimate-customer": "06-meimate-customer.png",
   "meimate-store": "07-meimate-store.png",
 };
+
+export const INTRO_BASE = "https://www.lure.com.tw/assets/line-intro/";
+export const EDITION_PLAN = {
+  chat: "lurechat", bot: "lurebot", dash: "luredash", biz: "lurebiz",
+  store: "meimate-store", designer: "meimate-mobile", customer: "meimate-customer",
+} as const;
+export const MEDIA_FILE: Record<keyof typeof EDITION_PLAN, string> = {
+  chat: "lurechat", bot: "lurebot", dash: "luredash", biz: "lurebiz",
+  store: "meistore", designer: "meidesign", customer: "meiclient",
+};
+export function planEdition(plan?: string | null) {
+  return (Object.keys(EDITION_PLAN) as (keyof typeof EDITION_PLAN)[]).find(k => EDITION_PLAN[k] === plan);
+}
 
 export const SEGMENTS = ["designer", "salon", "chain", "skip"];
 const SEGMENT_LABEL: Record<string, string> = Object.fromEntries(
@@ -94,6 +107,13 @@ function moveToFront<T>(items: T[], keys: string[], wanted: (string | undefined)
 
 export function createScreens(base = DEFAULT_BASE) {
   const S: Record<string, Msg[]> = Object.fromEntries(Object.entries(RAW).map(([k, v]) => [k, sanitize(v, base)]));
+  // Old -preview aliases are host-specific. New outbound messages use the same
+  // static JPEG for both fields. Each price JPEG is smaller than 1 MB.
+  const introPrice = (file: string) => {
+    const url = INTRO_BASE + file + "-price.jpg";
+    return { type: "image", originalContentUrl: url, previewImageUrl: url };
+  };
+  S["10-price-image"][0] = introPrice("lurechat");
   const NAV = COPY.nav;
   const nav = (extra: [string, string][] = []) => navQR(NAV, extra);
   const get = (id: string) => clone(S[id]);
@@ -131,22 +151,37 @@ export function createScreens(base = DEFAULT_BASE) {
   function pricing(opts: { plan?: string | null; segment?: string | null } = {}): Msg[] {
     const m = get("09-pricing-carousel");
     const bubbles = m[0].contents.contents;
+    // A carousel's swipe position is never sent to the webhook. Bind the plan
+    // to each bubble before reordering it. Avoid a global button tied to card 1.
+    for (const [i, b] of bubbles.entries()) {
+      const id = PLAN_IDS[i];
+      if (id === "team") continue;
+      const single = planEdition(id);
+      const label = single ? "看價目圖" : "看組合介紹";
+      const price = "v=2&act=" + (single ? "price_image" : "prices") + "&plan=" + id;
+      b.footer.contents.unshift(btn(pb(label, price, label + "：" + PLAN_NAMES[id])));
+      const tool = id === "meimate-mobile" ? "booking" : single;
+      if (tool) {
+        b.hero.action = pb("了解產品細節", "v=2&act=feature&tool=" + tool, "了解產品細節：" + PLAN_NAMES[id]);
+        b.footer.contents.splice(1, 0, btn(b.hero.action));
+      }
+    }
     const wanted = [opts.plan ?? undefined, ...(opts.segment ? SEGMENT_PLAN_ORDER[opts.segment] ?? [] : [])];
     m[0].contents.contents = moveToFront(bubbles, PLAN_IDS, wanted);
-    const first = PLAN_IDS[bubbles.indexOf(m[0].contents.contents[0])];
-    // 設計稿 index.json：方案輪播快速回覆「看價目圖」→ 10
-    const imgPlan = PLAN_PRICE_IMAGE[first] ? first : "lurechat";
-    m[0].quickReply.items.unshift({ type: "action", action: pb("看價目圖", "v=2&act=price_image&plan=" + imgPlan, "看價目圖") });
     return m;
   }
 
   function priceImage(plan?: string | null): Msg[] {
-    const file = (plan && PLAN_PRICE_IMAGE[plan]) || "01-lurechat.png";
+    const edition = planEdition(plan);
+    if (!edition || !plan) return pricing({ plan });
     const m = get("10-price-image");
-    m[0].originalContentUrl = base + "/assets/" + file;
-    m[0].previewImageUrl = base + "/assets/" + file.replace(/\.png$/, "-preview.png");
-    const trialPlan = plan && SELLABLE.includes(plan) ? plan : "lurechat";
-    m[1].quickReply.items[0].action.data = "v=2&act=apply&tab=home&plan=" + trialPlan;
+    m[0] = introPrice(MEDIA_FILE[edition]);
+    const actions: [string, string][] = edition === "customer"
+      ? [["看設計師版", "v=2&act=feature&tool=meimate-designer"]]
+      : [["申請試用", "v=2&act=apply&tab=home&plan=" + plan]];
+    m[1].quickReply = nav(actions);
+    m[1].text = edition === "customer" ? "Meimate 客戶版搭配設計師版免費使用。" :
+      PLAN_NAMES[plan] + " · " + COPY.pricing.cards[PLAN_IDS.indexOf(plan)].price_line.split("\n")[0] + "。正式價格由客服確認。";
     return m;
   }
 
@@ -161,6 +196,10 @@ export function createScreens(base = DEFAULT_BASE) {
 
   function tools(first?: string | null): Msg[] {
     const m = get("13-tools-carousel");
+    for (const b of m[1].contents.contents) {
+      const feature = b.footer.contents[0].action;
+      b.hero.action = pb("了解產品更多", feature.data, feature.displayText);
+    }
     m[1].contents.contents = moveToFront(m[1].contents.contents, TOOL_KEYS, [first ?? undefined]);
     return m;
   }

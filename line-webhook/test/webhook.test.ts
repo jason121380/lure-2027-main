@@ -52,6 +52,55 @@ const S = createScreens(BASE);
 const raw = (id: string) => sanitize(RAW[id], BASE);
 const flexTitle = (msgs: any[]) => msgs.filter((m) => m.type === "flex").map((m) => m.altText);
 
+const PUBLIC_MEDIA = "https://www.lure.com.tw/assets/line-intro/";
+const PRICE_FILES: Record<string, string> = {
+  lurechat: "lurechat", lurebot: "lurebot", luredash: "luredash", lurebiz: "lurebiz",
+  "meimate-mobile": "meidesign", "meimate-customer": "meiclient", "meimate-store": "meistore",
+};
+const priceMessage = (file: string) => ({
+  type: "image",
+  originalContentUrl: PUBLIC_MEDIA + file + "-price.jpg",
+  previewImageUrl: PUBLIC_MEDIA + file + "-price.jpg",
+});
+
+function verifyMedia(messages: any[] | null, file: string, batch = 1, price = false) {
+  expect(messages?.map(m => m.type)).toEqual(price
+    ? ["image", "video", "video", "video", "flex"]
+    : ["video", "video", "video", "flex", "flex"]);
+  if (price) expect(messages![0]).toEqual(priceMessage(file));
+  const offset = price ? 1 : 0;
+  const slides = messages![offset + 3].contents;
+  expect(slides.type).toBe("carousel");
+  expect(slides.contents).toHaveLength(3);
+  for (let i = 0; i < 3; i++) {
+    const index = String((batch - 1) * 3 + i + 1).padStart(2, "0");
+    const base = PUBLIC_MEDIA + file;
+    expect(messages![i + offset]).toEqual({
+      type: "video", originalContentUrl: base + "-v" + index + ".mp4", previewImageUrl: base + "-v" + index + ".jpg",
+    });
+    expect(slides.contents[i].type).toBe("bubble");
+    const url = base + "-s" + index + ".jpg";
+    expect(slides.contents[i].hero).toMatchObject({ type: "image", url, aspectRatio: "4:5", action: { type: "uri", uri: url } });
+  }
+  for (const m of messages!.slice(0, 4)) expect(m.quickReply).toBeUndefined();
+  const qr = messages![4].quickReply.items.map((x: any) => x.action);
+  expect(qr.slice(-4).map((x: any) => x.label)).toEqual(["上一步", "重來", "回選單", "找真人"]);
+  for (const a of qr) expect(parsePostback(a.data)).not.toBeNull();
+  return qr;
+}
+
+function verify(messages: any[] | null, file: string, batch = 1) {
+  const qr = verifyMedia(messages, file, batch);
+  expect(qr.map((x: any) => x.label)).toEqual([
+    ...(batch === 3 ? [] : ["再看 3 支"]), "相關方案", "上一步", "重來", "回選單", "找真人",
+  ]);
+  if (batch < 3) expect(parsePostback(qr[0].data)).toMatchObject({ act: "more_videos", n: batch + 1 });
+  const related = qr.find((item: any) => item.label === "相關方案");
+  const plan = Object.entries(PRICE_FILES).find(([, prefix]) => prefix === file)![0];
+  expect(parsePostback(related.data)).toMatchObject({ act: "price_image", plan });
+  return qr[0].data;
+}
+
 // ---------------------------------------------------------------- 驗簽與 HTTP
 describe("HTTP", () => {
   let c: Ctx;
@@ -73,7 +122,7 @@ describe("HTTP", () => {
     for (const p of ["/healthz", "/"]) {
       const r = await c.fetch(new Request("http://x" + p));
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ ok: true, service: "lure-line-webhook", version: "2.1.1", db: "memory", dbOk: true });
+      expect(await r.json()).toEqual({ ok: true, service: "lure-line-webhook", version: "2.2.0", db: "memory", dbOk: true });
     }
   });
 
@@ -123,11 +172,7 @@ describe("畫面與文案", () => {
       expect(s).not.toContain("PENDING-HOST");
       expect(s).not.toContain("\"_");
     }
-    expect(S.get("10-price-image")[0]).toEqual({
-      type: "image",
-      originalContentUrl: BASE + "/assets/01-lurechat.png",
-      previewImageUrl: BASE + "/assets/01-lurechat-preview.png",
-    });
+    expect(S.get("10-price-image")[0]).toEqual(priceMessage("lurechat"));
   });
 
   test("校對後文案已套用（copy-review-edits.json），且與設計稿 flex 一致", () => {
@@ -154,12 +199,23 @@ describe("畫面與文案", () => {
     const expected = raw("05-audit-result");
     expected[0].contents.body.contents[0].text = "健檢結果";
     expect(result).toEqual(expected);
-    // 方案輪播：預設順序與設計稿相同，快速回覆多一個「看價目圖」
-    const p = strip(S.pricing());
-    const e9 = raw("09-pricing-carousel");
-    expect(p[0].contents).toEqual(e9[0].contents);
-    expect(p[0].quickReply.items[0].action).toEqual({ type: "postback", label: "看價目圖", data: "v=2&act=price_image&plan=lurechat", displayText: "看價目圖" });
-    expect(p[0].quickReply.items.slice(1)).toEqual(e9[0].quickReply.items);
+    // 方案卡各自綁定產品，通用導覽不應預選第一張產品。
+    const p = strip(S.pricing())[0];
+    const e9 = raw("09-pricing-carousel")[0];
+    expect(p.quickReply.items).toEqual(e9.quickReply.items);
+    expect(p.contents.contents.map((b: any) => b.body)).toEqual(e9.contents.contents.map((b: any) => b.body));
+    const plans = ["lurechat", "lurebot", "luredash", "lurebiz", "meimate-mobile", "meimate-store"];
+    for (const [idx, plan] of plans.entries()) {
+      const bubble = p.contents.contents[idx];
+      const buttons = bubble.footer.contents;
+      const tool = ["chat", "bot", "dash", "biz", "booking", "store"][idx];
+      expect(parsePostback(bubble.hero.action.data)).toMatchObject({ act: "feature", tool });
+      const actions = buttons.map((b: any) => parsePostback(b.action.data)).filter(Boolean);
+      expect(actions).toContainEqual(expect.objectContaining({ act: "feature", tool }));
+      expect(actions).toContainEqual(expect.objectContaining({ act: "price_image", plan }));
+      expect(actions).toContainEqual(expect.objectContaining({ act: "apply", plan }));
+    }
+    for (const b of p.contents.contents.slice(6)) expect(textOf([b])).not.toContain("act=price_image&plan=lurechat");
   });
 
   test("顧客看到的價格是月費，不是測試價或暫定的上限", () => {
@@ -179,10 +235,14 @@ describe("畫面與文案", () => {
     // The Solo group limit is confirmed: customers must not see it called provisional.
     expect(textOf(S.feature("bot"))).toContain("3 個 LINE 群組");
     expect(textOf(S.feature("bot"))).not.toContain("暫定");
-    const map: Record<string, string> = { lurechat: "01-lurechat.png", lurebot: "02-lurebot.png", lurebiz: "03-lurebiz.png", luredash: "04-luredash.png", "meimate-mobile": "05-meimate-designer.png", "meimate-customer": "06-meimate-customer.png", "meimate-store": "07-meimate-store.png" };
-    for (const [plan, file] of Object.entries(map)) expect(S.priceImage(plan)[0].originalContentUrl).toBe(BASE + "/assets/" + file);
-    expect(S.priceImage("designer-pro")[0].originalContentUrl).toBe(BASE + "/assets/01-lurechat.png");
-    expect(S.priceImage(null)[0].originalContentUrl).toBe(BASE + "/assets/01-lurechat.png");
+    for (const [plan, file] of Object.entries(PRICE_FILES)) {
+      expect(S.priceImage(plan)[0]).toEqual(priceMessage(file));
+    }
+    for (const key of [null, "designer-pro", "store-pro", "team", "../bad", "__proto__"]) {
+      const fallback = S.priceImage(key);
+      expect(flexTitle(fallback)).toEqual(["方案與價格：左右滑動比較"]);
+      expect(fallback.some(m => m.type === "image" || m.type === "video")).toBe(false);
+    }
   });
 
   test("export-all-messages：30 個畫面加動態畫面，全部符合基本 LINE 限制", () => {
@@ -298,7 +358,8 @@ describe("舊三頁圖文選單（v=1）", () => {
     expect(flexTitle((await c.pb("v=1&act=apply&tab=home"))!)).toEqual(["方案與價格：左右滑動比較"]);
     expect(flexTitle((await c.pb("v=1&act=quote&tab=team"))!)).toEqual([COPY.quote.intro.title]);
     const tools = (await c.pb("v=1&act=biz&tab=tools"))!;
-    expect(tools[1].contents.contents[0].body.contents.find((x: any) => x.weight === "bold" && x.size === "lg").text).toBe(COPY.tools.biz.name);
+    verify(tools, "lurebiz");
+    expect(tools[4].contents.body.contents.find((x: any) => x.weight === "bold" && x.size === "lg").text).toBe(COPY.tools.biz.name);
     const team = (await c.pb("v=1&act=seo&tab=team"))!;
     expect(team[1].contents.contents[0].body.contents.find((x: any) => x.size === "lg").text).toBe(COPY.team.seo.name);
     const welcome = await c.pb("v=1&act=grow&tab=home&src=welcome");
@@ -339,16 +400,21 @@ describe("互動版 v=2", () => {
     expect(c.state().segment).toBe("salon");
   });
 
-  test("工具輪播把點擊的工具排第一張，服務輪播同理", async () => {
+  test("舊工具選單直達指定產品，手機端先選角色，完整工具與服務輪播仍可使用", async () => {
     const c = setup();
-    const keys = ["chat", "bot", "booking", "dash", "biz", "store"];
-    for (const k of keys) {
-      const r = (await c.pb("v=1&act=" + k + "&tab=tools"))!;
-      const titles = r[1].contents.contents.map((b: any) => b.body.contents.find((x: any) => x.size === "lg").text);
-      expect(titles[0]).toBe(COPY.tools[k].name);
-      expect(titles).toHaveLength(6);
-      expect(new Set(titles).size).toBe(6);
+    for (const [key, file] of Object.entries({ chat: "lurechat", bot: "lurebot", dash: "luredash", biz: "lurebiz", store: "meistore" })) {
+      const r = (await c.pb("v=1&act=" + key + "&tab=tools"))!;
+      verify(r, file);
+      expect(textOf([r[4]])).toContain(COPY.tools[key].name);
     }
+    const choose = (await c.pb("v=1&act=booking&tab=tools"))!;
+    expect(choose.map(m => m.type)).toEqual(["flex"]);
+    expect(choose[0].contents.footer.contents.map((b: any) => b.action.label)).toEqual(["設計師版", "客戶版"]);
+    const all = (await c.pb("v=2&act=tools_all&tab=tools"))!;
+    const titles = all[1].contents.contents.map((b: any) => b.body.contents.find((x: any) => x.size === "lg").text);
+    expect(titles).toHaveLength(6);
+    expect(new Set(titles).size).toBe(6);
+    for (const key of ["chat", "bot", "booking", "dash", "biz", "store"]) expect(titles).toContain(COPY.tools[key].name);
     for (const k of ["ads", "social", "coach", "web", "seo"]) {
       const r = (await c.pb("v=1&act=" + k + "&tab=team"))!;
       const titles = r[1].contents.contents.map((b: any) => b.body.contents.find((x: any) => x.size === "lg").text);
@@ -364,22 +430,79 @@ describe("互動版 v=2", () => {
   test("工具功能卡與價目圖", async () => {
     const c = setup();
     const reply = (await c.pb("v=2&act=feature&tool=chat"))!;
-    expect(reply.map(m => m.type)).toEqual(["video", "video", "video", "flex"]);
-    const cards = strip(reply.slice(3));
-    expect(cards[0].quickReply.items.shift().action.label).toBe("再看 3 支");
+    verify(reply, "lurechat");
+    const cards = strip(reply.slice(4));
+    expect(cards[0].quickReply.items.splice(0, 2).map((x: any) => x.action.label)).toEqual(["再看 3 支", "相關方案"]);
     expect(cards).toEqual(raw("14-tool-feature"));
     expect(textOf(await c.pb("v=2&act=feature&tool=store"))).toContain(COPY.tools.store.name);
-    const img = (await c.pb("v=2&act=price_image&plan=luredash"))!;
-    expect(img[0].originalContentUrl).toBe(BASE + "/assets/04-luredash.png");
-    expect(img[1].quickReply.items[0].action.data).toBe("v=2&act=apply&tab=home&plan=luredash");
+    for (const [plan, file] of Object.entries(PRICE_FILES)) {
+      const img = await c.pb("v=2&act=price_image&plan=" + plan);
+      const qr = verifyMedia(img, file, 1, true);
+      expect(parsePostback(qr[0].data)).toMatchObject({ act: "more_videos", n: 2 });
+      expect(parsePostback(qr[1].data)).toMatchObject({ act: "feature" });
+      if (file === "meiclient") expect(textOf(img)).not.toContain("act=apply");
+      else expect(qr.map((x: any) => x.data)).toContain("v=2&act=apply&tab=home&plan=" + plan);
+    }
     const def = (await c.pb("v=2&act=price_image"))!;
-    expect(def[0].originalContentUrl).toBe(BASE + "/assets/01-lurechat.png");
+    expect(def.map(m => m.type)).toEqual(["flex"]);
+    expect(textOf(def)).not.toContain("-price.jpg");
+    expect(textOf(def)).not.toContain(".mp4");
+    expect(textOf(def)).toContain("lurechat");
+    expect(textOf(def)).toContain("luredash");
+  });
+
+  test("明確指定的產品方案與申請卡都使用同一產品的第一組素材，不直接建立案件", async () => {
+    for (const [plan, file] of Object.entries(PRICE_FILES)) {
+      if (plan === "meimate-customer") continue; // 顧客版免費，不能套用設計師方案
+      const c = setup();
+      const prices = await c.pb("v=2&act=prices&tab=home&plan=" + plan);
+      verify(prices, file);
+      const apply = await c.pb("v=2&act=apply&tab=home&plan=" + plan);
+      verify(apply, file);
+      expect(apply![4].contents).toEqual(S.apply(plan, "home")[0].contents);
+      expect(c.store.cases).toHaveLength(0);
+    }
+  });
+
+  test("套裝只展示其組合內的產品，價目圖不預選其他產品", async () => {
+    for (const [plan, files] of Object.entries({
+      "designer-pro": ["lurechat", "lurebot", "meidesign"], "store-pro": ["meistore", "lurebiz"],
+    })) {
+      const c = setup();
+      for (const act of ["prices", "apply", "price_image"]) {
+        const reply = (await c.pb("v=2&act=" + act + "&plan=" + plan))!;
+        expect(reply.map(m => m.type)).toEqual([...files.map(() => "video"), "flex", "flex"]);
+        const gallery = reply[files.length].contents;
+        expect(gallery.type).toBe("carousel");
+        expect(gallery.contents).toHaveLength(files.length);
+        for (const [i, file] of files.entries()) {
+          expect(reply[i].originalContentUrl).toBe(PUBLIC_MEDIA + file + "-v01.mp4");
+          expect(reply[i].previewImageUrl).toBe(PUBLIC_MEDIA + file + "-v01.jpg");
+          expect(gallery.contents[i].hero.url).toBe(PUBLIC_MEDIA + file + "-s01.jpg");
+        }
+        expect(textOf(reply)).toContain("&plan=" + plan);
+        expect(textOf(reply)).not.toContain("-price.jpg");
+        expect(c.store.cases).toHaveLength(0);
+      }
+    }
+  });
+
+  test("代營運價目請求回到方案，竄改的價目請求不產生任何素材", async () => {
+    const reply = await setup().pb("v=2&act=price_image&plan=team");
+    expect(flexTitle(reply!)).toEqual(["方案與價格：左右滑動比較"]);
+    expect(textOf(reply)).not.toContain(".mp4");
+    expect(textOf(reply)).not.toContain("-price.jpg");
+    for (const data of ["plan=../../x", "plan=lurebot&plan=lurebiz", "plan=__proto__", "plan=lurechat&url=x"]) {
+      expect(await setup().pb("v=2&act=price_image&" + data)).toBeNull();
+    }
   });
 
   test("申請試用：有方案 → 確認卡（11）；沒方案 → 方案輪播；確認 → 轉交", async () => {
     const c = setup();
     expect(flexTitle((await c.pb("v=2&act=apply&tab=home"))!)).toEqual(["方案與價格：左右滑動比較"]);
     const card = (await c.pb("v=2&act=apply&tab=tools&plan=meimate-store"))!;
+    verifyMedia(card, "meistore");
+    expect(card[4].contents).toEqual(S.apply("meimate-store", "tools")[0].contents);
     expect(textOf(card)).toContain("申請試用 meimate 店家端");
     const done = (await c.pb("v=2&act=trial&tab=tools&plan=meimate-store"))!;
     expect(done[0].text).toBe(COPY.handoff.trial.replace("{方案}", "meimate 店家端"));
@@ -753,26 +876,13 @@ describe("LINE 產品介紹", () => {
     ["meimate-customer", "meiclient", "請介紹 Meimate 客戶版", null, "meimate-c/"],
   ] as const;
 
-  function verify(messages: any[] | null, file: string, batch = 1) {
-    expect(messages?.map(m => m.type)).toEqual(["video", "video", "video", "flex"]);
-    const versions = [["01", "02", "03"], ["04", "05", "06"], ["07", "08", "09"]][batch - 1];
-    for (const [i, version] of versions.entries()) {
-      const base = "https://www.lure.com.tw/assets/line-intro/" + file + "-v" + version;
-      expect(messages![i]).toEqual({ type: "video", originalContentUrl: base + ".mp4", previewImageUrl: base + ".jpg" });
-    }
-    const qr = messages![3].quickReply.items.map((x: any) => x.action);
-    expect(qr.map((x: any) => x.label)).toEqual([...(batch === 3 ? [] : ["再看 3 支"]), "上一步", "重來", "回選單", "找真人"]);
-    if (batch < 3) expect(qr[0].data).toContain("&n=" + (batch + 1));
-    return qr[0].data;
-  }
-
   for (const [key, file, keyword, plan, site] of editions) {
     test(file + " 首次 3 支、按需再看兩組，每次都保留正確的功能卡", async () => {
       const c = setup();
       const first = await c.pb("v=2&act=feature&tool=" + key);
       const next = verify(first, file);
       expect(c.replies).toHaveLength(1);
-      expect(first![3].contents.footer.contents.some((b: any) => b.action.uri?.startsWith("https://www.lure.com.tw/" + site + "?"))).toBe(true);
+      expect(first![4].contents.footer.contents.some((b: any) => b.action.uri?.startsWith("https://www.lure.com.tw/" + site + "?"))).toBe(true);
       if (plan) expect(textOf(first)).toContain("act=apply&tab=tools&plan=" + plan);
       else {
         expect(textOf(first)).toContain("顧客免費使用");
@@ -781,15 +891,15 @@ describe("LINE 產品介紹", () => {
       }
       const second = await c.pb(next);
       const last = verify(second, file, 2);
-      expect(second![3].contents).toEqual(first![3].contents);
+      expect(second![4].contents).toEqual(first![4].contents);
       expect(c.replies).toHaveLength(2);
       const third = await c.pb(last);
       verify(third, file, 3);
-      expect(third![3].contents).toEqual(first![3].contents);
+      expect(third![4].contents).toEqual(first![4].contents);
       expect(c.replies).toHaveLength(3);
       const back = (await c.pb("v=2&act=back"))!;
       expect(back.map(m => m.type)).toEqual(["flex"]);
-      expect(back[0].contents).toEqual(first![3].contents);
+      expect(back[0].contents).toEqual(first![4].contents);
       expect(c.store.cases).toHaveLength(0);
     });
     test(file + " 文字介紹與功能按鈕共用同一個版本", async () => {
@@ -826,6 +936,22 @@ describe("LINE 產品介紹", () => {
     expect(await c.say("再看 ３ 支")).toBeNull();
   });
 
+  test("圖卡相關方案、價目圖與續看沿用目前版本，無產品脈絡時顯示選項", async () => {
+    for (const [key, file] of editions) {
+      const c = setup();
+      const feature = (await c.pb("v=2&act=feature&tool=" + key))!;
+      const related = feature[4].quickReply.items.find((x: any) => x.action.label === "相關方案").action;
+      const quick = verifyMedia(await c.pb(related.data), file, 1, true);
+      verify(await c.pb(quick[0].data), file, 2);
+      verifyMedia(await c.say("看價目圖"), file, 1, true);
+      verify(await c.say("了解產品細節"), file);
+      expect(c.store.cases).toHaveLength(0);
+    }
+    const pick = (await setup().say("相關方案"))!;
+    expect(flexTitle(pick)).toEqual(["方案與價格：左右滑動比較"]);
+    expect(textOf(pick)).not.toContain(".mp4");
+  });
+
   test("舊按鈕不會跨產品、跳組或重複發片", async () => {
     const c = setup();
     const stale = verify(await c.say("luredash"), "luredash");
@@ -851,8 +977,9 @@ describe("LINE 產品介紹", () => {
     }
   });
 
-  test("輸入其他意圖、一次提兩種產品、查價或導覽時不自動附片", async () => {
-    for (const input of ["lurechat 跟 lurebot", "luredash 多少錢", "lurebiz 登不進去", "我不想看 lurechat", "Meimate 設計師版或客戶版", "價格", "試用", "選單"]) {
+  test("單一產品查價會附片，混合意圖、泛稱查價或導覽時不自動附片", async () => {
+    verify(await setup().say("luredash 多少錢"), "luredash");
+    for (const input of ["lurechat 跟 lurebot", "lurebiz 登不進去", "我不想看 lurechat", "Meimate 設計師版或客戶版", "價格", "試用", "選單"]) {
       expect(textOf(await setup().say(input))).not.toContain(".mp4");
     }
     const c = setup();
@@ -865,16 +992,37 @@ describe("LINE 產品介紹", () => {
     expect(c.state().flow).toBe("quote");
   });
 
-  test("人工接手及停止後不送影片，重送相同事件不重複發片", async () => {
-    for (const word of ["真人", "停止"]) {
-      const c = setup();
-      const event = { type: "message", message: { type: "text", text: "lurebiz" }, webhookEventId: "test-intro-redelivery" };
-      const more = verify(await c.send(event), "lurebiz");
-      expect(await c.send(event)).toBeNull();
-      await c.say(word);
-      expect(await c.say("lurebot")).toBeNull();
-      expect(await c.pb(more)).toBeNull();
-      expect(textOf(await c.pb("v=2&act=feature&tool=chat"))).not.toContain(".mp4");
+  test("人工接手後不回純文字產品名，明確點擊可續看及切換產品", async () => {
+    const c = setup();
+    const event = { type: "message", message: { type: "text", text: "lurebiz" }, webhookEventId: "test-intro-redelivery" };
+    const more = verify(await c.send(event), "lurebiz");
+    expect(await c.send(event)).toBeNull();
+    await c.say("真人");
+    expect(await c.say("lurebot")).toBeNull();
+    verify(await c.pb(more), "lurebiz", 2);
+    verify(await c.say("再看 3 支"), "lurebiz", 3);
+    expect(await c.pb(more)).toBeNull();
+    verify(await c.pb("v=2&act=feature&tool=chat"), "lurechat");
+    expect(c.state().handed_off).toBe(true);
+    expect(await c.say("luredash")).toBeNull();
+    verify(await c.say("請介紹 luredash"), "luredash");
+    expect(c.store.cases).toHaveLength(1);
+  });
+
+  test("停止後文字、既有按鈕、價目圖及明確產品選擇都不可再次發片", async () => {
+    const c = setup();
+    const more = verify(await c.say("lurebiz"), "lurebiz");
+    await c.say("停止");
+    expect(await c.say("lurebot")).toBeNull();
+    expect(await c.say("再看 3 支")).toBeNull();
+    expect(await c.say("介紹一下 lurebot")).toBeNull();
+    expect(await c.pb(more)).toBeNull();
+    for (const data of ["v=2&act=feature&tool=chat", "v=1&act=dash&tab=tools",
+      "v=2&act=price_image&plan=lurebot", "v=2&act=apply&plan=lurebiz", "v=2&act=prices&plan=meimate-store"]) {
+      const msgs = textOf(await c.pb(data));
+      expect(msgs).not.toContain(".mp4");
+      expect(msgs).not.toContain("-s01.jpg");
+      expect(c.state().answers.opt_out).toBe(true);
     }
   });
 });
