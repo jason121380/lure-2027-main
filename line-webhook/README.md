@@ -108,3 +108,12 @@ Postgres 的 SSL 設定：
 - **轉交卡（20）**：沿用 20-handoff 的結構，文字依 `copy.json` 的 `handoff.trial`、`buy`、`ticket`、`human`、`pending`、`failed` 切換。官網預填的試用或訂閱訊息，方案名稱沿用 v1 的「官網選定的方案」。
 - **歡迎訊息（01）**：第 1 則的快速回覆不會顯示，因為 LINE 只顯示最後一則訊息的快速回覆。這是設計稿原本的結構，沒有修改。
 - **「停止」**：記在 `answers.opt_out`，重來後仍保留。
+
+## LINE 單一產品介紹影片
+
+顧客在工具輪播按「看功能」、點選健檢的工具建議，或直接輸入單一產品名，例如「我想看 lurechat 的介紹影片」，會收到該版本前三支影片及功能卡。每次只用一次 reply，不另推播。功能卡放在最後，保留快速回覆。第一、二組可按「再看 3 支」或輸入這句話。第三組停止。按「上一步」只重畫功能卡。
+
+- 輸入 Meimate 會先列出電腦版、設計師版和客戶版。手機端或 booking 先列出設計師版及客戶版。選好才發片。客戶版連到顧客預約頁，不顯示設計師月費。
+- 不以模糊比對猜測產品。價格、試用、轉交真人與進行中的健檢或需求評估優先處理。已轉交真人或選擇停止後不自動附片。OA Manager 的人工對話不經此 webhook。
+- 影片與同名預覽圖放在官網的 /assets/line-intro/。部署 webhook 前，確認七組檔名前綴 luredash、lurechat、lurebiz、lurebot、meistore、meidesign、meiclient 的 -v01 到 -v09 均有可公開讀取的 .mp4 和 .jpg。例如 https://www.lure.com.tw/assets/line-intro/lurechat-v01.mp4 和 https://www.lure.com.tw/assets/line-intro/lurechat-v01.jpg。
+- 執行 bun test 驗證路由、順序、產品版本及既有互動。執行 bun run scripts/export-all-messages.ts 匯出含三組影片的 LINE 訊息，方便另做官方格式驗證。

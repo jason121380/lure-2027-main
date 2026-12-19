@@ -1,5 +1,6 @@
 // Postback 解析：同時相容舊三頁圖文選單（v=1）與互動版 Flex（v=2）。
 // 只接受白名單內的欄位與值；其他一律回 null（不回覆）。
+import { introForAction } from "./intro";
 import { CASE_KEYS, PLAN_IDS, SEGMENTS, SELLABLE, TEAM_KEYS, TOOL_KEYS, PLAN_PRICE_IMAGE } from "./screens";
 
 export type Postback = {
@@ -33,7 +34,7 @@ export const V2_ACTS = new Set([
   "audit", "audit_start", "audit_ans", "audit_next", "audit_share", "audit_share_yes", "audit_share_no",
   "grow", "shop", "prices", "price_image", "apply", "trial", "buy", "ticket",
   "support", "support_progress", "support_refund",
-  "tools_all", "feature", "team_all", "cases",
+  "tools_all", "feature", "more_videos", "team_all", "cases",
   "quote", "quote_start", "quote_ans", "quote_edit",
 ]);
 
@@ -83,7 +84,12 @@ function parseV2(q: URLSearchParams): Postback | null {
   const seg = q.get("seg");
   if (seg !== null) { if (!SEGMENTS.includes(seg)) return null; out.seg = seg; }
   const tool = q.get("tool");
-  if (tool !== null) { if (!TOOL_PARAM.has(tool)) return null; out.tool = tool; }
+  if (act === "feature" || act === "audit_next" || act === "more_videos") {
+    const intro = introForAction(tool ?? undefined);
+    if (!tool || !intro) return null;
+    if (act === "more_videos" && (intro === "booking" || intro === "meimate")) return null;
+    out.tool = tool;
+  } else if (tool !== null) { if (!TOOL_PARAM.has(tool)) return null; out.tool = tool; }
   const svc = q.get("svc");
   if (svc !== null) { if (!TEAM_KEYS.includes(svc)) return null; out.svc = svc; }
   const cs = q.get("case");
@@ -99,10 +105,13 @@ function parseV2(q: URLSearchParams): Postback | null {
 
   // 必要參數
   if (act === "profile" && !out.seg) return null;
-  if (act === "feature" && !out.tool) return null;
   if ((act === "trial" || act === "buy") && !(out.plan && SELLABLE.includes(out.plan))) return null;
   if (act === "apply" && out.plan && !SELLABLE.includes(out.plan)) return null;
   if (act === "quote_ans" && (out.q === undefined || out.a === undefined)) return null;
   if (act === "audit_ans" && out.n === undefined) return null;
+  if (act === "more_videos") {
+    if (n !== "2" && n !== "3") return null;
+    for (const field of q.keys()) if (!["v", "act", "tool", "n"].includes(field)) return null;
+  }
   return out;
 }
