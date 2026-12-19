@@ -2,6 +2,7 @@
 // 日誌只記事件類型、act、結果；不記 userId、訊息全文、健檢數字、token、secret。
 import crypto from "node:crypto";
 import { createFetch, VERSION } from "./app";
+import { checkCatalog } from "./catalog-check";
 import { createHandler } from "./handler";
 import { createGsc } from "./gsc";
 import { createReplies } from "./chat";
@@ -77,6 +78,9 @@ export async function main() {
   const port = Number(env.PORT ?? 8080);
   Bun.serve({ port, hostname: "0.0.0.0", fetch: fetchHandler });
   log("listening", { port, version: VERSION, db: store.kind, sendFollowWelcome });
+  if (env.RAILWAY_DEPLOYMENT_ID && token && store.kind === "postgres") {
+    void checkCatalog(store, token, log).catch(() => log("line_catalog_failed"));
+  }
 }
 
 if (import.meta.main) {
