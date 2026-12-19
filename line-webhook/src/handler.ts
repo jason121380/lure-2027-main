@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { AUDIT_KEYS, checkAnswer, computeAudit, parseNumber, type AuditInput } from "./audit";
 import { buttonRecord, learnButtons } from "./buttons";
+import { introduction, introForAction, introForText } from "./intro";
 import { parsePostback, type Postback } from "./postback";
 import { COPY, PLAN_NAMES, type Screens } from "./screens";
 import { emptyState, type CaseRow, type State, type Store } from "./store";
@@ -40,13 +41,6 @@ const SESSION_GAP = 30 * 60_000;
 const QUOTE_KEYS = ["service", "goal", "budget", "timeline"];
 const CUSTOM_MAX = 100;
 
-/** 健檢建議工具 / 工具代碼 → 工具功能卡 key */
-const FEATURE_KEY: Record<string, string> = {
-  chat: "chat", bot: "bot", booking: "booking", dash: "dash", biz: "biz", store: "store",
-  lurechat: "chat", lurebot: "bot", luredash: "dash", lurebiz: "biz",
-  meimate: "booking", "meimate-mobile": "booking", "meimate-store": "store",
-};
-
 export function createHandler(opts: {
   store: Store; line: LineApi; salt: string; screens: Screens; sendFollowWelcome?: boolean; log?: Log;
   /** 新案件建立後呼叫（通知員工群組）。失敗不影響回覆顧客。 */
@@ -62,7 +56,7 @@ export function createHandler(opts: {
 
   const segmentOf = (s: State) => (s.segment && s.segment !== "skip" ? s.segment : null);
 
-  function render(d: Desc, s: State): Msg[] {
+  function render(d: Desc, s: State, fresh: boolean): Msg[] {
     switch (d.k) {
       case "welcome": return V.get("01-welcome");
       case "guide": return V.guide(d.tab);
@@ -78,7 +72,10 @@ export function createHandler(opts: {
       case "support_progress": return V.plain(COPY.support.progress_reply);
       case "support_refund": return V.plain(COPY.support.refund_reply);
       case "tools": return V.tools(d.first);
-      case "feature": return V.feature(d.tool);
+      case "feature": {
+        const videos = fresh && !s.handed_off && !s.answers.opt_out;
+        return introduction(V, d.tool, videos ? (d.batch ?? 1) : 0);
+      }
       case "services": return V.services(d.first);
       case "cases": return V.get("16-cases-carousel");
       case "quote_intro": return V.get("17-quote-intro");
@@ -113,7 +110,7 @@ export function createHandler(opts: {
       if (!top || JSON.stringify(top) !== JSON.stringify(d)) s.back_stack.push(d);
       if (s.back_stack.length > STACK_MAX) s.back_stack.splice(0, s.back_stack.length - STACK_MAX);
     }
-    return render(d, s);
+    return render(d, s, push);
   }
 
   async function handoff(s: State, userId: string, intent: string, o: { plan?: string | null; category?: string | null; summary?: Record<string, any> } = {}): Promise<Msg[]> {
@@ -231,7 +228,18 @@ export function createHandler(opts: {
       case "audit_ans":
         if (s.flow !== "audit") return go({ k: "audit_intro" });
         return auditAnswer(s, parseNumber(String(pb.n)), userId);
-      case "audit_next": return go({ k: "feature", tool: FEATURE_KEY[pb.tool!] ?? "chat" });
+      case "audit_next": case "feature": case "more_videos": {
+        const tool = introForAction(pb.tool);
+        if (!tool) return null;
+        if (pb.act === "more_videos") {
+          if (s.handed_off || s.answers.opt_out || s.flow) return null;
+          // 舊按鈕或重複點擊不可跨產品或跳過上一組。
+          const current = s.back_stack.at(-1);
+          if (current?.k !== "feature" || current.tool !== tool || pb.n !== (current.batch ?? 1) + 1) return null;
+          return go({ k: "feature", tool, batch: pb.n });
+        }
+        return go({ k: "feature", tool });
+      }
       case "audit_share":
         if (!s.answers.audit_insight) return go({ k: "audit_intro" });
         return go({ k: "audit_share" });
@@ -264,7 +272,6 @@ export function createHandler(opts: {
       case "support_progress": return go({ k: "support_progress" });
       case "support_refund": return go({ k: "support_refund" });
       case "tools_all": return go({ k: "tools" });
-      case "feature": return go({ k: "feature", tool: FEATURE_KEY[pb.tool!] ?? "chat" });
       case "team_all": return go({ k: "services" });
       case "cases": return go({ k: "cases" });
       case "quote":
@@ -326,8 +333,21 @@ export function createHandler(opts: {
       return { act: "quote_custom", msgs: nextQuote(s, QUOTE_KEYS.indexOf("goal")) };
     }
 
-    // 無法判斷：轉真人後靜默；只問一次
+    // 人工接手後不再因輸入產品名稱而自動發片。
     if (s.handed_off) return { act: "unknown", msgs: null };
+    const top = s.back_stack.at(-1);
+    const viewing = top?.k === "feature" ? top : undefined;
+    const choosing = viewing?.tool === "booking" || viewing?.tool === "meimate";
+    if (viewing && !choosing && /^再看\s*[3３三]\s*支$/.test(t)) {
+      const batch = (viewing.batch ?? 1) + 1;
+      if (batch > 3 || s.answers.opt_out || s.flow) return { act: "intro_paused", msgs: null };
+      return { act: "kw_more_videos", msgs: show({ k: "feature", tool: viewing.tool, batch }, s) };
+    }
+    const tool = introForText(t, choosing);
+    if (tool) {
+      if (s.answers.opt_out || s.flow) return { act: "intro_paused", msgs: null };
+      return { act: "kw_feature", msgs: show({ k: "feature", tool }, s) };
+    }
     if (s.asked_once) return { act: "unknown", msgs: null };
     s.asked_once = true;
     return { act: "unknown", msgs: show({ k: "unknown" }, s) };

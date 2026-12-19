@@ -165,7 +165,7 @@ export function createScreens(base = DEFAULT_BASE) {
     return m;
   }
 
-  function feature(tool: string): Msg[] {
+  function feature(tool: string, title?: string): Msg[] {
     const i = TOOL_KEYS.indexOf(tool);
     const t = COPY.tools[tool];
     const card = COPY.pricing.cards[TOOL_PRICE_CARD[i]];
@@ -175,7 +175,7 @@ export function createScreens(base = DEFAULT_BASE) {
     const fit = /^適用 ([^。]+)。/.exec(card.desc);
     if (fit) lines.push(kv("適用", fit[1]));
     const short = t.name.split(" ")[0];
-    return [flex(short + " 功能", bubble({ image: OG(TOOL_IMG[i]), accent: TOOL_ACCENT[i], kicker: t.tagline, kickerColor: TOOL_ACCENT[i], title: t.name, lines, buttons: [
+    return [flex((title ?? short) + " 功能", bubble({ image: OG(TOOL_IMG[i]), accent: TOOL_ACCENT[i], kicker: t.tagline, kickerColor: TOOL_ACCENT[i], title: title ?? t.name, lines, buttons: [
       btn(pb("申請試用", "v=2&act=apply&tab=tools&plan=" + TOOL_PLAN[i], "申請試用：" + short), true),
       btn(uri("看官網", SITE(TOOL_PATH[i], "oa_api_" + tool))),
       btn(pb("比較方案", "v=2&act=prices&tab=home", "比較方案")),
