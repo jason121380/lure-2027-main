@@ -90,29 +90,32 @@ function button(messages: Msg[], act: string, fields: Record<string, string> = {
 }
 
 function verify(messages: Msg[], file: string, batch = 1, priceImage = false) {
-  expect(messages.map(m => m.type)).toEqual(priceImage
-    ? ["image", "video", "video", "video", "flex"]
-    : ["video", "video", "video", "flex", "flex"]);
-  const base = MEDIA + file + "-";
-  if (priceImage) {
-    expect(messages[0].originalContentUrl).toBe(base + "price.jpg");
-    expect(messages[0].previewImageUrl).toBe(base + "price.jpg");
+  const price = priceImage;
+  const reply = messages;
+  const base = MEDIA + file;
+  if (price) {
+    expect(messages[0].originalContentUrl).toBe(base + "-price.jpg");
+    expect(messages[0].previewImageUrl).toBe(base + "-price.jpg");
   }
-  const offset = priceImage ? 1 : 0;
-  const ids = [1, 2, 3].map(i => String(i + (batch - 1) * 3).padStart(2, "0"));
-  for (const [i, id] of ids.entries()) {
-    expect(messages[offset + i].originalContentUrl).toBe(base + "v" + id + ".mp4");
-    expect(messages[offset + i].previewImageUrl).toBe(base + "v" + id + ".jpg");
+  const count = batch === 5 ? 1 : 2;
+  const offset = price ? 1 : 0;
+  expect(reply.map(m => m.type)).toEqual([
+    ...(price ? ["image"] : []), ...Array(count).fill("video"), ...Array(count).fill("image"), ...(price ? [] : ["flex"]),
+  ]);
+  for (let i = 0; i < count; i++) {
+    const index = String((batch - 1) * 2 + i + 1).padStart(2, "0");
+    expect(reply[i + offset]).toEqual({
+      type: "video", originalContentUrl: base + "-v" + index + ".mp4", previewImageUrl: base + "-v" + index + ".jpg",
+    });
+    const url = base + "-s" + index + ".jpg";
+    const picture = reply[offset + count + i];
+    expect(picture).toMatchObject({ type: "image", originalContentUrl: url, previewImageUrl: url });
+    expect(picture.action).toBeUndefined();
+    expect(picture.uri).toBeUndefined();
   }
-  const gallery = messages[offset + 3].contents;
-  const panels = components(gallery, "image");
-  expect(panels.map(m => m.url)).toEqual(ids.map(id => base + "s" + id + ".jpg"));
-  for (const panel of panels) {
-    expect(panel.aspectRatio).toBe("4:5");
-    expect(panel.action).toMatchObject({ type: "uri", uri: panel.url });
-  }
+  for (const m of reply.slice(0, -1)) expect(m.quickReply).toBeUndefined();
   const actions = components(messages.at(-1)?.quickReply, "postback");
-  expect(actions.some(action => action.label === "再看 3 支")).toBe(batch < 3);
+  expect(actions.some(action => action.label === "繼續看圖和影片")).toBe(batch < 5);
 }
 
 describe("LINE 簽章事件至實際回覆請求", () => {
@@ -144,7 +147,7 @@ describe("LINE 簽章事件至實際回覆請求", () => {
       let current = await send(button(tools, "feature", { tool: choose ? "booking" : tool }));
       if (choose) current = await send(button(current, "feature", { tool }));
       verify(current, file);
-      for (const n of [2, 3]) {
+      for (const n of [2, 3, 4, 5]) {
         current = await send(button(current, "more_videos", { n: String(n) }));
         verify(current, file, n);
       }
@@ -281,4 +284,44 @@ describe("LINE 簽章事件至實際回覆請求", () => {
     verify(await send(action), "luredash");
     expect(await send(action, { replay: true })).toEqual([]);
   });
+});
+
+test("點選卡片封面只送 LINE 原生圖片，保留續看進度，不接受任意來源", async () => {
+  const { send } = journey();
+  const feature = await send("lurechat");
+  const image = await send(button(feature, "view_image"));
+  const url = "https://www.lure.com.tw/assets/og/lurechat.png";
+  expect(image).toEqual([{type:"image", originalContentUrl:url, previewImageUrl:url}]);
+  verify(await send(button(feature, "more_videos")), "lurechat", 2);
+  verify(await send("繼續看圖和影片"), "lurechat", 3);
+  for (const data of ["view_image&img=https://invalid.example", "view_image&img=../etc", "view_image&img=home&url=x", "bundle_images&plan=store-pro"]) {
+    expect(await send("v=2&act=" + data)).toEqual([]);
+  }
+  await send("停止");
+  expect(await send(button(feature, "view_image"))).toEqual([]);
+});
+
+test("全部圖片均不導向瀏覽器，23 張封面及 63 張產品圖皆可直接收圖", async () => {
+  const { allMessages } = await import("../scripts/export-all-messages");
+  const catalog = allMessages();
+  const actions = new Set<string>();
+  const native = new Set<string>();
+  for (const item of catalog) {
+    for (const image of components(item.messages, "image")) {
+      expect(image.action?.type).not.toBe("uri");
+      if (image.url) {
+        expect(image.action?.type).toBe("postback");
+        actions.add(image.action.data);
+      } else if (/s\d\d\.jpg$/.test(image.originalContentUrl)) native.add(image.originalContentUrl);
+    }
+  }
+  expect(actions.size).toBe(23);
+  expect(native.size).toBe(63);
+  const { send } = journey();
+  for (const action of actions) {
+    const key = new URLSearchParams(action).get("img");
+    const img = await send(action);
+    expect(img.map(m => m.type)).toEqual(["image"]);
+    expect(img[0].originalContentUrl).toBe("https://www.lure.com.tw/assets/og/" + key + ".png");
+  }
 });

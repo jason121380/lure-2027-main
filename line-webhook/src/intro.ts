@@ -1,5 +1,5 @@
 // 工具頁與健檢使用不同代碼。只用明確的對照表選擇影片，不把使用者的輸入拼成網址。
-import { COL, OG, SITE, btn, bubble, carousel, flex, hero, pb, uri, type Msg } from "./flex";
+import { COL, OG, SITE, btn, bubble, flex, pb, uri, type Msg } from "./flex";
 import { COPY, EDITION_PLAN, INTRO_BASE, MEDIA_FILE as MEDIA, PLAN_IDS, type Screens } from "./screens";
 
 type Edition = keyof typeof MEDIA;
@@ -76,14 +76,44 @@ function mediaPair(key: Edition, n: number) {
   const picture = prefix + "s" + indexString(n) + ".jpg";
   return {
     video: { type: "video", originalContentUrl: video + ".mp4", previewImageUrl: video + ".jpg" },
-    panel: { type: "bubble", size: "kilo", hero: {
-      ...hero(picture, "4:5"), action: uri("開啟大圖", picture),
-    } },
+    image: nativeImage(picture),
   };
 }
 
-function packageMedia(label: string, pairs: ReturnType<typeof mediaPair>[]) {
-  return [...pairs.map(p => p.video), flex(label + "｜左右滑動看介紹圖，點圖可放大", carousel(pairs.map(p => p.panel)))];
+export function nativeImage(url: string): Msg {
+  return { type: "image", originalContentUrl: url, previewImageUrl: url };
+}
+
+// Keep these keys stable for previously delivered Flex covers. A postback can
+// only request an existing public cover. It never follows a user-supplied URL.
+export const COVER_KEYS = new Set([
+  "home","ai","marketing","audit","systems","lurechat","lurebot","luredash","lurebiz",
+  "meimate-b","beautyos","meimate-c","services-ads","services-social","services-designer",
+  "services-web","services-seo","cases-garden","cases-sweeskin","cases-egroom",
+  "cases-museher","cases-scalp","cases-eyelash",
+]);
+
+export function attachCoverView(messages: Msg[]) {
+  for (const m of messages) {
+    if (m.type !== "flex") continue;
+    const bubbles = m.contents.type === "carousel" ? m.contents.contents : [m.contents];
+    for (const b of bubbles) {
+      if (b.hero?.type !== "image") continue;
+      const key = b.hero.url.split("/").pop().replace(/\.png$/, "");
+      if (COVER_KEYS.has(key) && b.hero.url === OG(key)) {
+        b.hero.action = pb("在聊天室看圖", "v=2&act=view_image&img=" + key);
+      }
+    }
+  }
+  return messages;
+}
+
+export function coverImage(key: string): Msg[] {
+  return COVER_KEYS.has(key) ? [nativeImage(OG(key))] : [];
+}
+
+export function bundlePictures() {
+  return [mediaPair("bot", 1).image, mediaPair("designer", 1).image];
 }
 
 export function bundleIntro(V: Screens, plan: string, apply: boolean, fresh: boolean): Msg[] {
@@ -94,10 +124,17 @@ export function bundleIntro(V: Screens, plan: string, apply: boolean, fresh: boo
     buttons: [...keys.map(k => btn(pb("看 " + LABELS[k], "v=2&act=feature&tool=" + actionKey(k), LABELS[k]))),
       btn(pb("申請試用", "v=2&act=apply&tab=home&plan=" + plan, "申請試用 " + data.name), true)],
   }), V.nav([["比較方案", "v=2&act=prices&tab=home"]]))];
-  return fresh ? [...packageMedia(data.name, keys.map(k => mediaPair(k, 1))), ...card] : card;
+  if (!fresh) return card;
+  const pairs = keys.map(k => mediaPair(k, 1));
+  // Reserve one slot for the plan card. The three-product bundle has two
+  // additional native photos available in a separate, requested reply.
+  if (keys.length === 3) card[0].quickReply.items.unshift({
+    type: "action", action: pb("看另外兩張圖", "v=2&act=bundle_images&plan=designer-pro", "看另外兩張圖"),
+  });
+  return [...pairs.map(p => p.video), ...pairs.slice(0, 4 - keys.length).map(p => p.image), ...card];
 }
 
-/** Three clips and a three-image carousel. Keep navigation on the last message.
+/** Send two native video/image pairs plus the current card. The final batch has one pair.
  * For price requests a native price image takes the place of the feature card. */
 export function introduction(V: Screens, key: Intro, batch = 1, view: ProductView = "feature", tab = "home"): Msg[] {
   if (key === "booking" || key === "meimate") return chooseEdition(V, key === "booking");
@@ -106,17 +143,17 @@ export function introduction(V: Screens, key: Intro, batch = 1, view: ProductVie
     : key === "customer" ? forCustomer(V)
     : key === "designer" ? V.feature("booking", "Meimate 設計師版")
     : V.feature(key);
-  if (![1,2,3].includes(batch)) return view === "price_image" ? V.priceImage(plan) : card;
+  if (![1,2,3,4,5].includes(batch)) return view === "price_image" ? V.priceImage(plan) : card;
   const extra: [string, string][] = [];
-  if (batch < 3) extra.push(["再看 3 支", "v=2&act=more_videos&tool=" + actionKey(key) + "&n=" + (batch + 1)]);
-  const pack = packageMedia(LABELS[key], [1,2,3].map(n => mediaPair(key, (batch - 1) * 3 + n)));
+  if (batch < 5) extra.push(["繼續看圖和影片", "v=2&act=more_videos&tool=" + actionKey(key) + "&n=" + (batch + 1)]);
+  const pairs = (batch === 5 ? [1] : [1,2]).map(n => mediaPair(key, (batch - 1) * 2 + n));
+  const pack = [...pairs.map(p => p.video), ...pairs.map(p => p.image)];
   if (view === "price_image") {
     const [price, info] = V.priceImage(plan);
     extra.push(["了解產品細節", "v=2&act=feature&tool=" + actionKey(key)]);
-    const gallery = pack.at(-1)!;
-    gallery.altText = info.text + " 左右滑動查看圖片。";
-    gallery.quickReply = info.quickReply;
-    gallery.quickReply.items.unshift(...extra.map(([label,data]) => ({ type: "action", action: pb(label,data,label) })));
+    const last = pack.at(-1)!;
+    last.quickReply = info.quickReply;
+    last.quickReply.items.unshift(...extra.map(([label,data]) => ({ type: "action", action: pb(label,data,label) })));
     return [price, ...pack];
   }
   extra.push(["相關方案", "v=2&act=price_image&plan=" + plan]);

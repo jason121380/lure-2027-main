@@ -162,8 +162,7 @@ export function createScreens(base = DEFAULT_BASE) {
       b.footer.contents.unshift(btn(pb(label, price, label + "：" + PLAN_NAMES[id])));
       const tool = id === "meimate-mobile" ? "booking" : single;
       if (tool) {
-        b.hero.action = pb("了解產品細節", "v=2&act=feature&tool=" + tool, "了解產品細節：" + PLAN_NAMES[id]);
-        b.footer.contents.splice(1, 0, btn(b.hero.action));
+        b.footer.contents.splice(1, 0, btn(pb("了解產品細節", "v=2&act=feature&tool=" + tool, "了解產品細節：" + PLAN_NAMES[id])));
       }
     }
     const wanted = [opts.plan ?? undefined, ...(opts.segment ? SEGMENT_PLAN_ORDER[opts.segment] ?? [] : [])];
@@ -196,10 +195,6 @@ export function createScreens(base = DEFAULT_BASE) {
 
   function tools(first?: string | null): Msg[] {
     const m = get("13-tools-carousel");
-    for (const b of m[1].contents.contents) {
-      const feature = b.footer.contents[0].action;
-      b.hero.action = pb("了解產品更多", feature.data, feature.displayText);
-    }
     m[1].contents.contents = moveToFront(m[1].contents.contents, TOOL_KEYS, [first ?? undefined]);
     return m;
   }
