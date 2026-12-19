@@ -286,42 +286,58 @@ describe("LINE 簽章事件至實際回覆請求", () => {
   });
 });
 
-test("點選卡片封面只送 LINE 原生圖片，保留續看進度，不接受任意來源", async () => {
-  const { send } = journey();
+test("舊卡封面不補圖、不轉頁，也不改變續看進度", async () => {
+  const { send, store } = journey();
   const feature = await send("lurechat");
-  const image = await send(button(feature, "view_image"));
-  const url = "https://www.lure.com.tw/assets/og/lurechat.png";
-  expect(image).toEqual([{type:"image", originalContentUrl:url, previewImageUrl:url}]);
+  const legacy = "v=2&act=view_image&img=lurechat";
+  expect(await send(legacy)).toEqual([]);
   verify(await send(button(feature, "more_videos")), "lurechat", 2);
   verify(await send("繼續看圖和影片"), "lurechat", 3);
   for (const data of ["view_image&img=https://invalid.example", "view_image&img=../etc", "view_image&img=home&url=x", "bundle_images&plan=store-pro"]) {
     expect(await send("v=2&act=" + data)).toEqual([]);
   }
+  expect(store.cases).toHaveLength(0);
   await send("停止");
-  expect(await send(button(feature, "view_image"))).toEqual([]);
+  expect(await send(legacy)).toEqual([]);
 });
 
-test("全部圖片均不導向瀏覽器，23 張封面及 63 張產品圖皆可直接收圖", async () => {
+test("所有 23 張封面只顯示，保留 63 張原生介紹圖和 7 張價目圖", async () => {
   const { allMessages } = await import("../scripts/export-all-messages");
   const catalog = allMessages();
-  const actions = new Set<string>();
+  const covers = new Set<string>();
   const native = new Set<string>();
+  const prices = new Set<string>();
   for (const item of catalog) {
+    for (const bubble of components(item.messages, "bubble")) {
+      if (bubble.hero?.type === "image") expect(bubble.action).toBeUndefined();
+    }
     for (const image of components(item.messages, "image")) {
-      expect(image.action?.type).not.toBe("uri");
-      if (image.url) {
-        expect(image.action?.type).toBe("postback");
-        actions.add(image.action.data);
-      } else if (/s\d\d\.jpg$/.test(image.originalContentUrl)) native.add(image.originalContentUrl);
+      expect(image.action).toBeUndefined();
+      if (image.url) covers.add(image.url);
+      else if (/s\d\d\.jpg$/.test(image.originalContentUrl)) native.add(image.originalContentUrl);
+      else if (/-price\.jpg$/.test(image.originalContentUrl)) prices.add(image.originalContentUrl);
     }
   }
-  expect(actions.size).toBe(23);
+  expect(covers.size).toBe(23);
   expect(native.size).toBe(63);
+  expect(prices.size).toBe(7);
   const { send } = journey();
-  for (const action of actions) {
-    const key = new URLSearchParams(action).get("img");
-    const img = await send(action);
-    expect(img.map(m => m.type)).toEqual(["image"]);
-    expect(img[0].originalContentUrl).toBe("https://www.lure.com.tw/assets/og/" + key + ".png");
+  for (const url of covers) {
+    const key = url.split("/").pop()!.replace(/\.png$/, "");
+    expect(await send("v=2&act=view_image&img=" + key)).toEqual([]);
   }
+});
+
+test("比較方案的上方圖片完全靜態，底下按鈕仍能查價目圖和產品細節", async () => {
+  const { send } = journey();
+  const compare = await send("比較方案");
+  const cards = components(compare, "bubble");
+  expect(cards.length).toBeGreaterThanOrEqual(6);
+  for (const b of cards) {
+    expect(b.action).toBeUndefined();
+    expect(b.hero?.action).toBeUndefined();
+  }
+  expect(await send("v=2&act=view_image&img=lurechat")).toEqual([]);
+  verify(await send(button(compare, "price_image", { plan: "lurechat" })), "lurechat", 1, true);
+  verify(await send(button(compare, "feature", { tool: "chat" })), "lurechat", 1);
 });

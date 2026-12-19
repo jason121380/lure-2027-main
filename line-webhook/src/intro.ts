@@ -84,34 +84,6 @@ export function nativeImage(url: string): Msg {
   return { type: "image", originalContentUrl: url, previewImageUrl: url };
 }
 
-// Keep these keys stable for previously delivered Flex covers. A postback can
-// only request an existing public cover. It never follows a user-supplied URL.
-export const COVER_KEYS = new Set([
-  "home","ai","marketing","audit","systems","lurechat","lurebot","luredash","lurebiz",
-  "meimate-b","beautyos","meimate-c","services-ads","services-social","services-designer",
-  "services-web","services-seo","cases-garden","cases-sweeskin","cases-egroom",
-  "cases-museher","cases-scalp","cases-eyelash",
-]);
-
-export function attachCoverView(messages: Msg[]) {
-  for (const m of messages) {
-    if (m.type !== "flex") continue;
-    const bubbles = m.contents.type === "carousel" ? m.contents.contents : [m.contents];
-    for (const b of bubbles) {
-      if (b.hero?.type !== "image") continue;
-      const key = b.hero.url.split("/").pop().replace(/\.png$/, "");
-      if (COVER_KEYS.has(key) && b.hero.url === OG(key)) {
-        b.hero.action = pb("在聊天室看圖", "v=2&act=view_image&img=" + key);
-      }
-    }
-  }
-  return messages;
-}
-
-export function coverImage(key: string): Msg[] {
-  return COVER_KEYS.has(key) ? [nativeImage(OG(key))] : [];
-}
-
 export function bundlePictures() {
   return [mediaPair("bot", 1).image, mediaPair("designer", 1).image];
 }

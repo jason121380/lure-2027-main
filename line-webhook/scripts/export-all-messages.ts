@@ -3,7 +3,7 @@
 // 健檢結果卡、需求摘要卡、6 張工具功能卡、7 張價目圖、依店型的 07／08、輪播排序範例、轉交卡各類型。
 // 用法：bun run scripts/export-all-messages.ts > messages.json
 //   然後逐一 POST https://api.line.me/v2/bot/message/validate/reply（body: {"messages": [...]}）。
-import { attachCoverView, bundlePictures, coverImage, COVER_KEYS, bundleIntro, introduction } from "../src/intro";
+import { bundlePictures, bundleIntro, introduction } from "../src/intro";
 import { computeAudit } from "../src/audit";
 import { createScreens, DEFAULT_BASE, planEdition, PLAN_PRICE_IMAGE, SCREEN_IDS, TEAM_KEYS, TOOL_KEYS } from "../src/screens";
 
@@ -72,9 +72,7 @@ export function allMessages(base = (process.env.PUBLIC_BASE_URL || DEFAULT_BASE)
   out.push({ name: "20-handoff:human", messages: V.handoff("human") });
   out.push({ name: "20-handoff:pending", messages: V.handoff("pending") });
   out.push({ name: "20-handoff:failed", messages: V.handoff("failed") });
-  for (const key of COVER_KEYS) out.push({ name: "cover:" + key, messages: coverImage(key) });
   out.push({ name: "designer-pro:photos", messages: bundlePictures() });
-  for (const entry of out) attachCoverView(entry.messages);
   return out;
 }
 
