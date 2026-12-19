@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { assetFor, createFetch, verifySignature } from "../src/app";
 import { computeAudit, parseNumber } from "../src/audit";
+import { attachCoverView } from "../src/intro";
 import { createHandler, friendCode } from "../src/handler";
 import { parsePostback, V1_ACTS } from "../src/postback";
 import { COPY, createScreens, DEFAULT_BASE, PRICE_IMAGES, RAW, SCREEN_IDS, sanitize } from "../src/screens";
@@ -64,26 +65,28 @@ const priceMessage = (file: string) => ({
 });
 
 function verifyMedia(messages: any[] | null, file: string, batch = 1, price = false) {
-  expect(messages?.map(m => m.type)).toEqual(price
-    ? ["image", "video", "video", "video", "flex"]
-    : ["video", "video", "video", "flex", "flex"]);
-  if (price) expect(messages![0]).toEqual(priceMessage(file));
+  expect(messages).not.toBeNull();
+  const reply = messages!;
+  if (price) expect(reply[0]).toEqual(priceMessage(file));
+  const base = PUBLIC_MEDIA + file;
+  const count = batch === 5 ? 1 : 2;
   const offset = price ? 1 : 0;
-  const slides = messages![offset + 3].contents;
-  expect(slides.type).toBe("carousel");
-  expect(slides.contents).toHaveLength(3);
-  for (let i = 0; i < 3; i++) {
-    const index = String((batch - 1) * 3 + i + 1).padStart(2, "0");
-    const base = PUBLIC_MEDIA + file;
-    expect(messages![i + offset]).toEqual({
+  expect(reply.map(m => m.type)).toEqual([
+    ...(price ? ["image"] : []), ...Array(count).fill("video"), ...Array(count).fill("image"), ...(price ? [] : ["flex"]),
+  ]);
+  for (let i = 0; i < count; i++) {
+    const index = String((batch - 1) * 2 + i + 1).padStart(2, "0");
+    expect(reply[i + offset]).toEqual({
       type: "video", originalContentUrl: base + "-v" + index + ".mp4", previewImageUrl: base + "-v" + index + ".jpg",
     });
-    expect(slides.contents[i].type).toBe("bubble");
     const url = base + "-s" + index + ".jpg";
-    expect(slides.contents[i].hero).toMatchObject({ type: "image", url, aspectRatio: "4:5", action: { type: "uri", uri: url } });
+    const picture = reply[offset + count + i];
+    expect(picture).toMatchObject({ type: "image", originalContentUrl: url, previewImageUrl: url });
+    expect(picture.action).toBeUndefined();
+    expect(picture.uri).toBeUndefined();
   }
-  for (const m of messages!.slice(0, 4)) expect(m.quickReply).toBeUndefined();
-  const qr = messages![4].quickReply.items.map((x: any) => x.action);
+  for (const m of reply.slice(0, -1)) expect(m.quickReply).toBeUndefined();
+  const qr = reply.at(-1)!.quickReply.items.map((x: any) => x.action);
   expect(qr.slice(-4).map((x: any) => x.label)).toEqual(["上一步", "重來", "回選單", "找真人"]);
   for (const a of qr) expect(parsePostback(a.data)).not.toBeNull();
   return qr;
@@ -92,9 +95,9 @@ function verifyMedia(messages: any[] | null, file: string, batch = 1, price = fa
 function verify(messages: any[] | null, file: string, batch = 1) {
   const qr = verifyMedia(messages, file, batch);
   expect(qr.map((x: any) => x.label)).toEqual([
-    ...(batch === 3 ? [] : ["再看 3 支"]), "相關方案", "上一步", "重來", "回選單", "找真人",
+    ...(batch === 5 ? [] : ["繼續看圖和影片"]), "相關方案", "上一步", "重來", "回選單", "找真人",
   ]);
-  if (batch < 3) expect(parsePostback(qr[0].data)).toMatchObject({ act: "more_videos", n: batch + 1 });
+  if (batch < 5) expect(parsePostback(qr[0].data)).toMatchObject({ act: "more_videos", n: batch + 1 });
   const related = qr.find((item: any) => item.label === "相關方案");
   const plan = Object.entries(PRICE_FILES).find(([, prefix]) => prefix === file)![0];
   expect(parsePostback(related.data)).toMatchObject({ act: "price_image", plan });
@@ -122,7 +125,7 @@ describe("HTTP", () => {
     for (const p of ["/healthz", "/"]) {
       const r = await c.fetch(new Request("http://x" + p));
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ ok: true, service: "lure-line-webhook", version: "2.2.0", db: "memory", dbOk: true });
+      expect(await r.json()).toEqual({ ok: true, service: "lure-line-webhook", version: "2.2.1", db: "memory", dbOk: true });
     }
   });
 
@@ -209,7 +212,7 @@ describe("畫面與文案", () => {
       const bubble = p.contents.contents[idx];
       const buttons = bubble.footer.contents;
       const tool = ["chat", "bot", "dash", "biz", "booking", "store"][idx];
-      expect(parsePostback(bubble.hero.action.data)).toMatchObject({ act: "feature", tool });
+      expect(bubble.hero.action?.type).not.toBe("uri");
       const actions = buttons.map((b: any) => parsePostback(b.action.data)).filter(Boolean);
       expect(actions).toContainEqual(expect.objectContaining({ act: "feature", tool }));
       expect(actions).toContainEqual(expect.objectContaining({ act: "price_image", plan }));
@@ -294,6 +297,8 @@ function allPostbacks(): string[] {
   return [...set].sort();
 }
 
+const delivered = (id: string) => attachCoverView(raw(id));
+
 describe("postback 覆蓋", () => {
   test("設計稿 flex/*.json 與動態畫面的每一個 postback 都有對應處理", async () => {
     const datas = allPostbacks();
@@ -306,7 +311,7 @@ describe("postback 覆蓋", () => {
       if (data.includes("act=more_videos")) {
         const { tool, n } = parsePostback(data)!;
         await c.pb("v=2&act=feature&tool=" + tool);
-        if (n === 3) await c.pb("v=2&act=more_videos&tool=" + tool + "&n=2");
+        for (let i=2; i<n!; i++) await c.pb("v=2&act=more_videos&tool=" + tool + "&n=" + i);
       }
       if (data.includes("act=audit_share")) {
         await c.pb("v=2&act=audit_start");
@@ -342,7 +347,7 @@ describe("舊三頁圖文選單（v=1）", () => {
         const c = setup();
         const r = await c.pb("v=1&act=" + act + "&tab=" + tab);
         expect(r).not.toBeNull();
-        if (act === "guide") expect(strip(r)).toEqual(raw("02-guide-" + tab));
+        if (act === "guide") expect(strip(r)).toEqual(delivered("02-guide-" + tab));
         else buttons++;
       }
       const c = setup();
@@ -388,9 +393,9 @@ describe("互動版 v=2", () => {
     expect(textOf(await c.pb("v=2&act=grow&tab=home"))).toContain(COPY.grow.variants.chain);
     expect(textOf(await c.pb("v=2&act=shop&tab=home"))).toContain(COPY.shop.variants.chain);
     await c.pb("v=2&act=profile&seg=salon");
-    expect(strip(await c.pb("v=2&act=shop&tab=home"))).toEqual(raw("08-shop"));
+    expect(strip(await c.pb("v=2&act=shop&tab=home"))).toEqual(delivered("08-shop"));
     await c.pb("v=2&act=profile&seg=designer");
-    expect(strip(await c.pb("v=2&act=grow&tab=home"))).toEqual(raw("07-grow"));
+    expect(strip(await c.pb("v=2&act=grow&tab=home"))).toEqual(delivered("07-grow"));
     await c.pb("v=2&act=profile&seg=skip");
     expect(textOf(await c.pb("v=2&act=grow&tab=home"))).toContain(COPY.grow.body);
     // 店型影響方案輪播排序
@@ -432,8 +437,9 @@ describe("互動版 v=2", () => {
     const reply = (await c.pb("v=2&act=feature&tool=chat"))!;
     verify(reply, "lurechat");
     const cards = strip(reply.slice(4));
-    expect(cards[0].quickReply.items.splice(0, 2).map((x: any) => x.action.label)).toEqual(["再看 3 支", "相關方案"]);
-    expect(cards).toEqual(raw("14-tool-feature"));
+    expect(cards[0].quickReply.items.splice(0, 2).map((x: any) => x.action.label)).toEqual(["繼續看圖和影片", "相關方案"]);
+    expect(cards[0].contents.hero.action).toMatchObject({ type: "postback", data: "v=2&act=view_image&img=lurechat" });
+    expect(cards).toEqual(delivered("14-tool-feature"));
     expect(textOf(await c.pb("v=2&act=feature&tool=store"))).toContain(COPY.tools.store.name);
     for (const [plan, file] of Object.entries(PRICE_FILES)) {
       const img = await c.pb("v=2&act=price_image&plan=" + plan);
@@ -471,14 +477,17 @@ describe("互動版 v=2", () => {
       const c = setup();
       for (const act of ["prices", "apply", "price_image"]) {
         const reply = (await c.pb("v=2&act=" + act + "&plan=" + plan))!;
-        expect(reply.map(m => m.type)).toEqual([...files.map(() => "video"), "flex", "flex"]);
-        const gallery = reply[files.length].contents;
-        expect(gallery.type).toBe("carousel");
-        expect(gallery.contents).toHaveLength(files.length);
+        expect(reply.map(m => m.type)).toEqual([...files.map(() => "video"), ...Array(4 - files.length).fill("image"), "flex"]);
+        const pictures = reply.filter(m => m.type === "image");
+        if (plan === "designer-pro") {
+          const next = reply.at(-1)!.quickReply.items.find((x: any) => x.action.label === "看另外兩張圖");
+          pictures.push(...(await c.pb(next.action.data))!);
+        }
         for (const [i, file] of files.entries()) {
           expect(reply[i].originalContentUrl).toBe(PUBLIC_MEDIA + file + "-v01.mp4");
           expect(reply[i].previewImageUrl).toBe(PUBLIC_MEDIA + file + "-v01.jpg");
-          expect(gallery.contents[i].hero.url).toBe(PUBLIC_MEDIA + file + "-s01.jpg");
+          expect(pictures[i].type).toBe("image");
+          expect(pictures[i].originalContentUrl).toBe(PUBLIC_MEDIA + file + "-s01.jpg");
         }
         expect(textOf(reply)).toContain("&plan=" + plan);
         expect(textOf(reply)).not.toContain("-price.jpg");
@@ -511,7 +520,7 @@ describe("互動版 v=2", () => {
 
   test("我的服務（12）不顯示訂單資料", async () => {
     const c = setup();
-    expect(strip(await c.pb("v=2&act=support&tab=home"))).toEqual(raw("12-support"));
+    expect(strip(await c.pb("v=2&act=support&tab=home"))).toEqual(delivered("12-support"));
     expect((await c.pb("v=2&act=support_progress"))![0].text).toBe(COPY.support.progress_reply);
     expect((await c.pb("v=2&act=support_refund"))![0].text).toBe(COPY.support.refund_reply);
   });
@@ -539,19 +548,19 @@ describe("免費健檢", () => {
 
   test("5 題完整流程（文字與按鈕輸入）→ 結果卡 → 原始數字立即清除 → 分享只存類別", async () => {
     const c = setup();
-    expect(strip(await c.pb("v=2&act=audit&tab=home"))).toEqual(raw("03-audit-intro"));
-    expect(strip(await c.pb("v=2&act=audit_start"))).toEqual(raw("04-audit-q1"));
+    expect(strip(await c.pb("v=2&act=audit&tab=home"))).toEqual(delivered("03-audit-intro"));
+    expect(strip(await c.pb("v=2&act=audit_start"))).toEqual(delivered("04-audit-q1"));
     expect(c.state().flow).toBe("audit");
-    expect(strip(await c.say("30,000 元"))).toEqual(raw("04-audit-q2"));
+    expect(strip(await c.say("30,000 元"))).toEqual(delivered("04-audit-q2"));
     // 非數字 → 提示並重問同一題
     const invalid = (await c.say("很多"))!;
     expect(invalid[0].text).toBe(COPY.audit.invalid);
-    expect(strip(invalid.slice(1))).toEqual(raw("04-audit-q2"));
-    expect(strip(await c.say("120"))).toEqual(raw("04-audit-q3"));
+    expect(strip(invalid.slice(1))).toEqual(delivered("04-audit-q2"));
+    expect(strip(await c.say("120"))).toEqual(delivered("04-audit-q3"));
     // 預約不能超過私訊 → 重問
-    expect(strip(await c.say("500"))).toEqual(raw("04-audit-q3"));
-    expect(strip(await c.pb("v=2&act=audit_ans&n=60"))).toEqual(raw("04-audit-q4"));
-    expect(strip(await c.say("42"))).toEqual(raw("04-audit-q5"));
+    expect(strip(await c.say("500"))).toEqual(delivered("04-audit-q3"));
+    expect(strip(await c.pb("v=2&act=audit_ans&n=60"))).toEqual(delivered("04-audit-q4"));
+    expect(strip(await c.say("42"))).toEqual(delivered("04-audit-q5"));
     expect(c.state().answers.audit).toEqual({ budget: 30000, messages: 120, bookings: 60, visits: 42 });
     const loadingsBefore = c.loadings.length;
     const result = (await c.say("1500"))!;
@@ -571,9 +580,9 @@ describe("免費健檢", () => {
     // 結果後輸入數字不再被當作健檢答案
     expect(await c.say("999")).not.toBeNull(); // 只問一次的 21
     // 分享選擇卡（06）→ 分享 → oa_cases 只存建議類別
-    expect(strip(await c.pb("v=2&act=audit_share"))).toEqual(raw("06-audit-share"));
+    expect(strip(await c.pb("v=2&act=audit_share"))).toEqual(delivered("06-audit-share"));
     const shared = (await c.pb("v=2&act=audit_share_yes"))!;
-    expect(strip(shared)).toEqual(raw("20-handoff"));
+    expect(strip(shared)).toEqual(delivered("20-handoff"));
     expect(c.store.cases).toHaveLength(1);
     const cs = c.store.cases[0];
     expect(cs).toMatchObject({ intent: "audit", category: "unbooked", summary: { category: "unbooked" }, plan: null });
@@ -591,7 +600,7 @@ describe("免費健檢", () => {
     for (const n of ["10000", "100", "90", "30", "1500"]) await c.say(n);
     expect(c.state().answers.audit_insight).toBe("high_no_show");
     expect(textOf(await c.pb("v=2&act=audit_next&tool=meimate-mobile"))).toContain(COPY.tools.booking.name);
-    expect(strip(await c.pb("v=2&act=audit_share_no"))).toEqual(raw("02-guide-home"));
+    expect(strip(await c.pb("v=2&act=audit_share_no"))).toEqual(delivered("02-guide-home"));
     expect(c.state().answers.audit_insight).toBeUndefined();
     expect(c.store.cases).toHaveLength(0);
   });
@@ -612,7 +621,7 @@ describe("免費健檢", () => {
     await c.pb("v=2&act=audit_start");
     await c.say("20000");
     await c.say("80");
-    expect(strip(await c.pb("v=2&act=back"))).toEqual(raw("04-audit-q2"));
+    expect(strip(await c.pb("v=2&act=back"))).toEqual(delivered("04-audit-q2"));
     expect(c.state().answers.audit).toEqual({ budget: 20000 });
     expect(c.state().step).toBe(2);
   });
@@ -623,15 +632,15 @@ describe("需求評估", () => {
   test("4 題完整流程 → 摘要卡顯示 4 題答案 → 確認送出寫入 oa_cases → 轉交卡", async () => {
     const c = setup();
     await c.pb("v=2&act=profile&seg=salon");
-    expect(strip(await c.pb("v=2&act=quote&tab=team&svc=ads"))).toEqual(raw("17-quote-intro"));
-    expect(strip(await c.pb("v=2&act=quote_start&tab=team"))).toEqual(raw("18-quote-q1"));
-    expect(strip(await c.pb("v=2&act=quote_ans&q=service&a=0"))).toEqual(raw("18-quote-q2"));
-    expect(strip(await c.pb("v=2&act=quote_ans&q=goal&a=0"))).toEqual(raw("18-quote-q3"));
-    expect(strip(await c.pb("v=2&act=quote_ans&q=budget&a=1"))).toEqual(raw("18-quote-q4"));
+    expect(strip(await c.pb("v=2&act=quote&tab=team&svc=ads"))).toEqual(delivered("17-quote-intro"));
+    expect(strip(await c.pb("v=2&act=quote_start&tab=team"))).toEqual(delivered("18-quote-q1"));
+    expect(strip(await c.pb("v=2&act=quote_ans&q=service&a=0"))).toEqual(delivered("18-quote-q2"));
+    expect(strip(await c.pb("v=2&act=quote_ans&q=goal&a=0"))).toEqual(delivered("18-quote-q3"));
+    expect(strip(await c.pb("v=2&act=quote_ans&q=budget&a=1"))).toEqual(delivered("18-quote-q4"));
     const summary = await c.pb("v=2&act=quote_ans&q=timeline&a=1");
-    expect(strip(summary)).toEqual(raw("19-quote-summary"));
+    expect(strip(summary)).toEqual(delivered("19-quote-summary"));
     const done = await c.pb("v=2&act=ticket&tab=team&confirm=1");
-    expect(strip(done)).toEqual(raw("20-handoff"));
+    expect(strip(done)).toEqual(delivered("20-handoff"));
     expect(c.store.cases).toHaveLength(1);
     expect(c.store.cases[0]).toMatchObject({
       intent: "ticket", category: "廣告代操",
@@ -648,16 +657,16 @@ describe("需求評估", () => {
     const custom = (await c.pb("v=2&act=quote_ans&q=goal&a=4"))!;
     expect(custom[0].text).toBe(COPY.quote.questions[1].custom_prompt);
     expect(c.state().flow).toBe("quote_custom");
-    expect(strip(await c.say("想讓新客更快找到預約方式"))).toEqual(raw("18-quote-q3"));
+    expect(strip(await c.say("想讓新客更快找到預約方式"))).toEqual(delivered("18-quote-q3"));
     await c.pb("v=2&act=quote_ans&q=budget&a=3");
     const sum = (await c.pb("v=2&act=quote_ans&q=timeline&a=3"))!;
     const s = JSON.stringify(sum);
     for (const t of ["網站製作", "想讓新客更快找到預約方式", "還沒決定"]) expect(s).toContain(t);
     expect(s).not.toContain("店型");
     // 修改：回到第 1 題，保留答案，逐題改
-    expect(strip(await c.pb("v=2&act=quote_edit"))).toEqual(raw("18-quote-q1"));
+    expect(strip(await c.pb("v=2&act=quote_edit"))).toEqual(delivered("18-quote-q1"));
     expect(c.state().answers.quote.service).toBe(3);
-    expect(strip(await c.pb("v=2&act=quote_ans&q=service&a=1"))).toEqual(raw("18-quote-q2"));
+    expect(strip(await c.pb("v=2&act=quote_ans&q=service&a=1"))).toEqual(delivered("18-quote-q2"));
     await c.pb("v=2&act=quote_ans&q=goal&a=1");
     await c.pb("v=2&act=quote_ans&q=budget&a=0");
     const sum2 = JSON.stringify(await c.pb("v=2&act=quote_ans&q=timeline&a=0"));
@@ -672,7 +681,7 @@ describe("需求評估", () => {
     const c = setup();
     await c.pb("v=2&act=quote_start&tab=team");
     await c.pb("v=2&act=quote_ans&q=service&a=0");
-    expect(strip(await c.pb("v=2&act=back"))).toEqual(raw("18-quote-q1"));
+    expect(strip(await c.pb("v=2&act=back"))).toEqual(delivered("18-quote-q1"));
     expect(c.state().step).toBe(1);
   });
 });
@@ -681,10 +690,10 @@ describe("需求評估", () => {
 describe("導覽：back／restart／menu／human／stop", () => {
   test("back 回到上一個畫面；堆疊空了回選單", async () => {
     const c = setup();
-    expect(strip(await c.pb("v=2&act=back"))).toEqual(raw("02-guide-home"));
+    expect(strip(await c.pb("v=2&act=back"))).toEqual(delivered("02-guide-home"));
     await c.pb("v=2&act=guide&tab=tools");
     await c.pb("v=2&act=feature&tool=bot");
-    expect(strip(await c.pb("v=2&act=back"))).toEqual(raw("02-guide-tools"));
+    expect(strip(await c.pb("v=2&act=back"))).toEqual(delivered("02-guide-tools"));
   });
 
   test("restart 重置流程回選單（保留店型）；menu 回分頁引導", async () => {
@@ -694,18 +703,18 @@ describe("導覽：back／restart／menu／human／stop", () => {
     await c.say("1000");
     await c.pb("v=2&act=human");
     expect(c.state().handed_off).toBe(true);
-    expect(strip(await c.pb("v=2&act=restart"))).toEqual(raw("02-guide-home"));
+    expect(strip(await c.pb("v=2&act=restart"))).toEqual(delivered("02-guide-home"));
     const st = c.state();
     expect(st).toMatchObject({ segment: "designer", flow: null, handed_off: false, asked_once: false });
     expect(st.answers.audit).toBeUndefined();
-    expect(strip(await c.pb("v=2&act=menu"))).toEqual(raw("02-guide-home"));
+    expect(strip(await c.pb("v=2&act=menu"))).toEqual(delivered("02-guide-home"));
   });
 
   test("human／handoff 標記 handed_off、寫入 oa_cases、回轉交卡", async () => {
     const c = setup();
     const r = (await c.pb("v=2&act=human"))!;
     expect(r[0].text).toBe(COPY.handoff.human);
-    expect(r[0].quickReply.items.map((x: any) => x.action.data)).toEqual(raw("20-handoff")[0].quickReply.items.map((x: any) => x.action.data));
+    expect(r[0].quickReply.items.map((x: any) => x.action.data)).toEqual(delivered("20-handoff")[0].quickReply.items.map((x: any) => x.action.data));
     expect(c.store.cases[0]).toMatchObject({ intent: "human", plan: null, status: "open" });
     expect(c.state().handed_off).toBe(true);
     expect((await c.pb("v=2&act=handoff"))![0].text).toBe(COPY.handoff.pending);
@@ -740,10 +749,10 @@ describe("文字關鍵字與未知文字", () => {
     const c = setup();
     const menu = (await c.say("選單"))!;
     expect(menu[0].text).toBe(COPY.keywords["選單"]);
-    expect(strip(menu.slice(1))).toEqual(raw("02-guide-home"));
+    expect(strip(menu.slice(1))).toEqual(delivered("02-guide-home"));
     const audit = (await c.say(" 健檢 "))!;
     expect(audit[0].text).toBe(COPY.keywords["健檢"]);
-    expect(strip(audit.slice(1))).toEqual(raw("03-audit-intro"));
+    expect(strip(audit.slice(1))).toEqual(delivered("03-audit-intro"));
     for (const k of ["價格", "試用"]) {
       const r = (await c.say(k))!;
       expect(r[0].text).toBe(COPY.keywords[k]);
@@ -768,7 +777,7 @@ describe("文字關鍵字與未知文字", () => {
 
   test("無法判斷的文字只問一次；轉真人後靜默", async () => {
     const c = setup();
-    expect(strip(await c.say("你們在哪裡"))).toEqual(raw("21-unknown"));
+    expect(strip(await c.say("你們在哪裡"))).toEqual(delivered("21-unknown"));
     expect(c.state().asked_once).toBe(true);
     expect(await c.say("還是不懂")).toBeNull();
     const c2 = setup();
@@ -789,7 +798,7 @@ describe("follow、去重與來源", () => {
     const off = setup();
     expect(await off.send({ type: "follow", follow: { isUnblocked: false } })).toBeNull();
     const on = setup({ sendFollowWelcome: true });
-    expect(strip(await on.send({ type: "follow", follow: { isUnblocked: false } }))).toEqual(raw("01-welcome"));
+    expect(strip(await on.send({ type: "follow", follow: { isUnblocked: false } }))).toEqual(delivered("01-welcome"));
     expect(await on.send({ type: "follow", follow: { isUnblocked: true } })).toBeNull();
   });
 
@@ -877,7 +886,7 @@ describe("LINE 產品介紹", () => {
   ] as const;
 
   for (const [key, file, keyword, plan, site] of editions) {
-    test(file + " 首次 3 支、按需再看兩組，每次都保留正確的功能卡", async () => {
+    test(file + " 首次 2 支、按需再看四組，每次都保留正確的功能卡", async () => {
       const c = setup();
       const first = await c.pb("v=2&act=feature&tool=" + key);
       const next = verify(first, file);
@@ -925,13 +934,16 @@ describe("LINE 產品介紹", () => {
     }
   });
 
-  test("只在選版本時接受簡稱，文字續看沿用同版本，第三組後停止", async () => {
+  test("只在選版本時接受簡稱，文字續看沿用同版本，第五組後停止", async () => {
     const c = setup();
     expect(textOf(await c.say("客戶版"))).not.toContain(".mp4");
     await c.say("Meimate");
     verify(await c.say("客戶版"), "meiclient");
     verify(await c.say("再看 3 支"), "meiclient", 2);
     verify(await c.say("再看三支"), "meiclient", 3);
+    verify(await c.say("繼續看圖和影片"), "meiclient", 4);
+    verify(await c.say("繼續看圖和影片"), "meiclient", 5);
+    expect(await c.say("繼續看圖和影片")).toBeNull();
     expect(await c.say("再看3支")).toBeNull();
     expect(await c.say("再看 ３ 支")).toBeNull();
   });
@@ -971,7 +983,7 @@ describe("LINE 產品介紹", () => {
     }
     for (const data of ["act=audit_next", "act=feature&tool=designer-pro", "act=audit_next&tool=store-pro",
       "act=more_videos", "act=more_videos&tool=booking&n=2", "act=more_videos&tool=meimate&n=3", "act=more_videos&tool=x&n=2",
-      "act=more_videos&tool=bot", "act=more_videos&tool=bot&n=1", "act=more_videos&tool=bot&n=4", "act=more_videos&tool=bot&n=3&plan=lurechat",
+      "act=more_videos&tool=bot", "act=more_videos&tool=bot&n=1", "act=more_videos&tool=bot&n=6", "act=more_videos&tool=bot&n=3&plan=lurechat",
       "act=more_videos&tool=bot&tool=chat", "act=more_videos&tool=chat&url=other"]) {
       expect(await c.pb("v=2&" + data)).toBeNull();
     }

@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { AUDIT_KEYS, checkAnswer, computeAudit, parseNumber, type AuditInput } from "./audit";
 import { buttonRecord, learnButtons } from "./buttons";
-import { bundleIntro, introduction, introForAction, introForText } from "./intro";
+import { attachCoverView, bundlePictures, coverImage, bundleIntro, introduction, introForAction, introForText } from "./intro";
 import { parsePostback, type Postback } from "./postback";
 import { COPY, PLAN_NAMES, EDITION_PLAN, planEdition, type Screens } from "./screens";
 import { emptyState, type CaseRow, type State, type Store } from "./store";
@@ -223,6 +223,8 @@ export function createHandler(opts: {
 
     switch (pb.act) {
       case "tab": case "noop": return null;
+      case "view_image": return s.answers.opt_out ? null : coverImage(pb.img!);
+      case "bundle_images": return s.answers.opt_out ? null : bundlePictures();
       case "guide": return go({ k: "guide", tab: pb.tab ?? "home" });
       case "menu": delete s.answers.opt_out; return go({ k: "guide", tab: pb.tab ?? "home" });
       case "restart": {
@@ -372,9 +374,9 @@ export function createHandler(opts: {
 
     const viewing = currentProduct(s);
     const choosing = viewing?.tool === "booking" || viewing?.tool === "meimate";
-    if (viewing && !choosing && /^再看\s*[3３三]\s*支$/.test(t)) {
+    if (viewing && !choosing && /^(?:再看\s*[3３三]\s*支|繼續看圖和影片)$/.test(t)) {
       const batch = (viewing.batch ?? 1) + 1;
-      if (batch > 3 || s.answers.opt_out || s.flow) return { act: "intro_paused", msgs: null };
+      if (batch > 5 || s.answers.opt_out || s.flow) return { act: "intro_paused", msgs: null };
       return { act: "kw_more_videos", msgs: show({ k: "feature", tool: viewing.tool, batch }, s) };
     }
     const short = t.normalize("NFKC").replace(/\s+/g, "").replace(/[?!.。]+$/, "");
@@ -430,7 +432,7 @@ export function createHandler(opts: {
       const s = await store.getState(code);
       const msgs = show({ k: "welcome" }, s);
       await store.saveState(s);
-      await line.reply(ev.replyToken, msgs);
+      await line.reply(ev.replyToken, attachCoverView(msgs));
       learnButtons(msgs);
       await record(code, userId, "out", summarize(msgs));
       return { result: "welcomed" };
@@ -463,7 +465,7 @@ export function createHandler(opts: {
     if (!msgs || !msgs.length) return { result: "no-reply", act };
     if (msgs.length > 5) msgs = msgs.slice(0, 5);
     if (!ev.replyToken) return { result: "no-token", act };
-    await line.reply(ev.replyToken, msgs);
+    await line.reply(ev.replyToken, attachCoverView(msgs));
     learnButtons(msgs);
     await record(code, userId, "out", summarize(msgs));
     return { result: "replied", act };

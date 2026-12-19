@@ -31,7 +31,7 @@ test("目錄驗證不向任何顧客發送，不帶憑證取素材，成功後�
   }, async () => {});
   await verify();
   await verify();
-  expect(validated).toBe(111);
+  expect(validated).toBe(149);
   expect(urls.size).toBe(219);
   expect(logs.filter(entry => entry.ok)).toHaveLength(2);
   expect(logs).toHaveLength(3);

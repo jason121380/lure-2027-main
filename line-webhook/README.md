@@ -39,7 +39,7 @@ Postgres 的 SSL 設定：
 
 ## 路由
 
-- `GET /healthz`、`GET /`：回 `{"ok":true,"service":"lure-line-webhook","version":"2.2.0","db":"postgres"|"memory","dbOk":true}`。Postgres 模式會執行 `SELECT 1`。
+- `GET /healthz`、`GET /`：回 `{"ok":true,"service":"lure-line-webhook","version":"2.2.1","db":"postgres"|"memory","dbOk":true}`。Postgres 模式會執行 `SELECT 1`。
 - `GET /assets/price-list.png`：回 `01-lurechat.png`。
 - `GET /assets/<7 張價目圖>`：也接受 `*-preview.png`，回同一張圖，每張都小於 1 MB。只允許白名單內的檔名。
 - `/backstage`：後台（`src/backstage.ts`）。可以加到主畫面當 App（`/backstage/manifest.webmanifest`，不用登入；圖示用官網的 lure.ai 圖檔）。安裝後鎖定縮放，做法和官網一樣。用 `BACKSTAGE_PASSWORD` 登入。外觀照 luredash 的 design2。登入首頁為官網流量（`/backstage/traffic`），其他選單包含營運總覽（`/backstage/overview`）、成交追蹤（`/backstage/sales`）、潛在客戶（`/backstage/queue`）、收件夾（分頁：LINE `/backstage/oa`、官網 AI `/backstage/lulu`，含常見問題、沒有正常回答的問題、完整對話）、官網流量（`/backstage/traffic`）、後台設定（`/backstage/settings`）。頁面路徑 `/` 顯示成「首頁」。
@@ -111,10 +111,10 @@ Postgres 的 SSL 設定：
 
 ## LINE 產品圖片與短片
 
-選擇單一產品後，系統會在同一次回覆中提供三支影片、三張可滑動及放大的介紹圖，最後附功能卡或試用確認卡。「相關方案」及「看價目圖」會把價目圖放在最前面，取代功能卡。顧客可按兩次「再看 3 支」看到其餘兩組。每版合計九張圖及九支影片。沒有額外推播。
+選擇單一產品後，系統會在同一次回覆中提供至多兩支影片、兩張可在 LINE 內點開的原生介紹圖，最後附功能卡或試用確認卡。「相關方案」及「看價目圖」會把價目圖放在最前面，取代功能卡。顧客可按「繼續看圖和影片」看到後續內容。第五組含一支影片和一張圖。點選選單卡片的封面會在聊天室收到原圖，點原圖即可放大。每版合計九張圖及九支影片。沒有額外推播。
 
 - 工具選單、看功能、產品細節、健檢建議及明確的產品名稱都能開啟介紹。沒有指定產品時先選產品。手機端先選設計師或客戶。輸入 Meimate 可另選電腦版。客戶版免費，沒有試用按鈕。
-- 組合方案各取所含產品的第一支影片和第一張圖，顧客可點選單品繼續查看。按「比較方案」回到總表。「上一步」不重播。申請試用須另按確認，才轉給客服。
+- 組合方案各取所含產品的第一支影片和第一張圖。Designer Pro 先送第一張圖，按「看另外兩張圖」可取得其餘兩張。按「比較方案」回到總表。「上一步」不重播。申請試用須另按確認，才轉給客服。
 - 已轉真人的對話仍可按產品按鈕或明確索取介紹。一般對話不自動插入影片。「停止」會停用影片，直到顧客按「回選單」。客服手動打字不觸發 webhook。
 - LINE 素材由 https://www.lure.com.tw/assets/line-intro/ 提供。前綴為 luredash、lurechat、lurebiz、lurebot、meistore、meidesign、meiclient。每版使用 -v01 至 -v09 的 MP4 及同名 JPG 預覽、-s01 到 -s09 的 JPG 介紹圖及 -price.jpg 價目圖。價目圖原圖和預覽用同一個靜態檔。
 - 執行 `bun test` 驗證對話，執行 `bun run scripts/export-all-messages.ts` 匯出範例。Railway 在訊息範本變更後，非同步檢查 LINE 回覆格式與素材。只送出範例到驗證端點，無收件人。檢查成功後依內容指紋略過重複檢查。
